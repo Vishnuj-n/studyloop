@@ -13,7 +13,7 @@
 
       <div class="steps-deck">
         <!-- Step 1: Profile, Language & Theme -->
-        <div class="step-container" :class="{ 'is-active': step === 1, 'is-hidden': step !== 1 }">
+        <div v-if="step === 1" class="step-container">
           <h2>1. Create Your Study Profile</h2>
           <p class="description">
             Profiles group your textbooks and deadlines. E.g. "UPSC Prep" or "Semester Finals".
@@ -132,12 +132,12 @@
           </div>
 
           <div class="button-row">
-            <button class="action-button" :disabled="!isStep1Valid" @click="step = 2">Next Step</button>
+            <button class="action-button" :disabled="!isStep1Valid" @click="goToStep(2)">Next Step</button>
           </div>
         </div>
 
         <!-- Step 2: AI Setup -->
-        <div class="step-container" :class="{ 'is-active': step === 2, 'is-hidden': step !== 2 }">
+        <div v-else-if="step === 2" class="step-container">
           <h2>2. AI Setup</h2>
           <p class="description">
             Choose your AI provider and paste your API key.
@@ -300,7 +300,7 @@
           </div>
 
           <div class="button-row">
-            <button class="secondary-button" @click="step = 1">Back</button>
+            <button class="secondary-button" @click="goToStep(1)">Back</button>
             <button
               class="action-button"
               :disabled="llmSaving || presetLoading || !isLLMStepValid"
@@ -312,7 +312,7 @@
         </div>
 
         <!-- Step 3: Smart Textbook Search (Offline AI) -->
-        <div class="step-container" :class="{ 'is-active': step === 3, 'is-hidden': step !== 3 }">
+        <div v-else-if="step === 3" class="step-container">
           <h2>3. Smart Textbook Search</h2>
           <p class="description">
             Enable offline textbook search so the AI can answer questions with exact page citations.
@@ -357,7 +357,7 @@
           <div v-if="error" class="error-banner">{{ error }}</div>
 
           <div class="button-row">
-            <button class="secondary-button" :disabled="isSettingUpRag || loading" @click="step = 2">
+            <button class="secondary-button" :disabled="isSettingUpRag || loading" @click="goToStep(2)">
               Back
             </button>
 
@@ -394,12 +394,8 @@ import {
   testLLMConnection as testLLMConnectionApi,
   openURLInBrowser,
 } from '../services/appApi'
-import {
-  getGoogleCalendarUrl,
-  getOutlookCalendarUrl,
-  downloadRoutineICS,
-} from '../services/calendarService'
 import { EventsOn, EventsOff } from '../../wailsjs/runtime/runtime'
+import { applyTheme } from '../utils/theme'
 
 const router = useRouter()
 const step = ref(1)
@@ -412,26 +408,17 @@ const isTestingHeavyLLM = ref(false)
 const heavyTestStatus = ref(null)
 const heavyTestStatusMsg = ref('')
 
+function goToStep(nextStep) {
+  error.value = ''
+  step.value = nextStep
+}
+
 async function openExternalLink(url) {
   try {
     await openURLInBrowser(url)
   } catch {
     window.open(url, '_blank', 'noopener,noreferrer')
   }
-}
-
-function addGoogleCalendar() {
-  const url = getGoogleCalendarUrl(studyStartTime.value || '17:00', studyEndTime.value || '18:00')
-  openExternalLink(url)
-}
-
-function addOutlookCalendar() {
-  const url = getOutlookCalendarUrl(studyStartTime.value || '17:00', studyEndTime.value || '18:00', 'Study Session')
-  openExternalLink(url)
-}
-
-function downloadCalendarICS() {
-  downloadRoutineICS(studyStartTime.value || '17:00', studyEndTime.value || '18:00')
 }
 
 const appInitials = computed(() => {
@@ -449,10 +436,9 @@ const appInitials = computed(() => {
 
 const profileName = ref('')
 const profileDeadline = ref('')
-const maxFlashcards = ref(30)
 const studyStartTime = ref('17:00')
 const studyEndTime = ref('18:00')
-const defaultRemedialStrategy = ref('FAST')
+const preferredLanguage = ref('english')
 
 const durationPresets = [
   { label: '30 min', minutes: 30 },
@@ -487,10 +473,6 @@ function applyDurationPreset(preset) {
   const endM = endMinutes % 60
   studyEndTime.value = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
 }
-const remindersEnabled = ref(true)
-const analyticsEnabled = ref(false)
-const cloudSyncURL = ref('')
-const apiToken = ref('')
 const selectedTheme = ref('dark-gruvbox')
 // Theme selection states (background handled automatically via css custom variables)
 const llmSaving = ref(false)
@@ -535,13 +517,6 @@ const isStep1Valid = computed(() => {
     studyStartTime.value !== '' &&
     studyEndTime.value !== '' &&
     studyStartTime.value !== studyEndTime.value
-  )
-})
-
-const isStep2Valid = computed(() => {
-  return (
-    maxFlashcards.value >= 5 &&
-    maxFlashcards.value <= 200
   )
 })
 
@@ -676,7 +651,7 @@ async function testHeavyLLMConnection() {
 }
 
 async function saveLLMAndContinue() {
-  if (presetLoading.value || error.value) return
+  if (presetLoading.value) return
   error.value = ''
   llmSaving.value = true
   try {
@@ -727,7 +702,7 @@ async function saveLLMAndContinue() {
         }
       }
     }
-    step.value = 4
+    step.value = 3
   } catch (err) {
     error.value = err.message || 'Failed to save AI provider settings.'
   } finally {
@@ -737,7 +712,7 @@ async function saveLLMAndContinue() {
 
 function selectTheme(theme) {
   selectedTheme.value = theme
-  document.documentElement.setAttribute('data-theme', theme)
+  applyTheme(theme)
 }
 
 function startRagSetup() {
@@ -767,7 +742,7 @@ function startRagSetup() {
       isSettingUpRag.value = false
       EventsOff('rag-setup-progress')
       setTimeout(() => {
-        step.value = 6
+        completeOnboarding()
       }, 1000)
     }
   })
@@ -806,21 +781,22 @@ async function completeOnboarding() {
 
     // 2. Set settings with this profile as active
     const settingsRes = await updateUserSettings({
-      max_flashcards_per_session: maxFlashcards.value,
+      max_flashcards_per_session: 30,
       study_start_time: studyStartTime.value,
       study_end_time: studyEndTime.value,
-      reminders_enabled: remindersEnabled.value,
+      reminders_enabled: true,
       active_profile_id: newProfile.id,
-      cloud_sync_url: cloudSyncURL.value.trim(),
-      cloud_api_token: apiToken.value.trim(),
+      cloud_sync_url: '',
+      cloud_api_token: '',
       theme: selectedTheme.value,
+      preferred_language: preferredLanguage.value,
       rag_enabled: wantRag.value && ragSetupCompleted.value,
       rag_notebook_chapter: true,
       rag_entire_notebook: true,
       rag_queue_study: true,
-      default_remedial_strategy: defaultRemedialStrategy.value,
+      default_remedial_strategy: 'FAST',
       classroom_code: '',
-      analytics_enabled: analyticsEnabled.value,
+      analytics_enabled: false,
       target_session_words: 3000,
     })
 
@@ -944,23 +920,9 @@ h1 {
 }
 
 .step-container {
-  grid-area: 1 / 1;
   display: flex;
   flex-direction: column;
   gap: 12px; /* 8px grid */
-  transition: opacity 0.2s ease, visibility 0.2s ease;
-}
-
-.step-container.is-hidden {
-  opacity: 0;
-  pointer-events: none;
-  visibility: hidden;
-}
-
-.step-container.is-active {
-  opacity: 1;
-  pointer-events: auto;
-  visibility: visible;
 }
 
 h2 {
@@ -993,16 +955,6 @@ legend {
   letter-spacing: 0.05em;
   color: var(--muted-text);
   transition: color 0.2s ease;
-}
-
-.strategy-option label {
-  font-size: inherit;
-  font-weight: inherit;
-  text-transform: none;
-  letter-spacing: normal;
-  color: inherit;
-  display: block;
-  cursor: pointer;
 }
 
 input:not([type='checkbox']):not([type='radio']),
@@ -1063,28 +1015,13 @@ select:focus {
   text-transform: none !important;
 }
 
-.check-group {
-  margin-bottom: 12px;
-}
-
 .check-label,
-.check-label *,
-.check-label strong,
-.check-label .check-title {
+.check-label strong {
   display: block;
   font-size: 13px;
   font-weight: 600;
   color: var(--on-surface);
   letter-spacing: normal;
-  text-transform: none !important;
-}
-
-.check-label .hint,
-.check-label p {
-  margin: 3px 0 0;
-  font-size: 0.8rem;
-  opacity: 0.75;
-  line-height: 1.35;
   text-transform: none !important;
 }
 
@@ -1351,57 +1288,6 @@ select:focus {
   margin-bottom: 8px;
 }
 
-.strategy-options {
-  display: flex;
-  gap: 16px;
-  margin-top: 8px;
-}
-
-.strategy-option {
-  flex: 1;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background: var(--surface-container-low);
-  border: none;
-  color: var(--on-surface);
-}
-
-.strategy-option:hover {
-  background: var(--surface-container-lowest);
-  box-shadow: 0 8px 16px color-mix(in srgb, var(--on-surface) 6%, transparent);
-}
-
-.strategy-option.active {
-  background: var(--surface-container-lowest);
-  box-shadow: 0 0 0 2px var(--primary);
-}
-
-.strategy-option input[type='radio'] {
-  margin-top: 4px;
-  accent-color: var(--primary);
-  cursor: pointer;
-}
-
-.option-title {
-  display: block;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--on-surface);
-}
-
-.option-desc {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--muted-text);
-  margin-top: 4px;
-  line-height: 1.4;
-}
-
 .test-connection-section {
   margin: 12px 0 16px;
   display: flex;
@@ -1486,58 +1372,5 @@ select:focus {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.routine-card {
-  background: var(--surface-container-low);
-  border-radius: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--outline-variant);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.cal-sync-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--outline-variant) 60%, transparent);
-}
-
-.cal-sync-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted-text);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.cal-btn-group {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.onboarding-cal-btn {
-  padding: 4px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid var(--outline-variant);
-  background: var(--surface-container);
-  color: var(--on-surface);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.onboarding-cal-btn:hover {
-  background: var(--surface-container-highest);
-  border-color: var(--primary);
-  color: var(--primary);
 }
 </style>

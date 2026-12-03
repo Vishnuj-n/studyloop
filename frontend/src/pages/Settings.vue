@@ -290,6 +290,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getAppEnv, getCloudConfig, triggerCloudSync, setActiveProfileID } from '../services/appApi'
+import { applyTheme } from '../utils/theme'
 
 import { useSettings } from '../composables/useSettings'
 import { useLLM } from '../composables/useLLM'
@@ -567,7 +568,7 @@ watch(
   () => settings.value.theme,
   (newTheme) => {
     if (!newTheme || loading.value) return
-    document.documentElement.setAttribute('data-theme', newTheme)
+    applyTheme(newTheme)
   }
 )
 

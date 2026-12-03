@@ -297,6 +297,12 @@ select option {
 
 
 
+/* Disable transitions during theme switch so all CSS variables repaint in a single frame */
+html.theme-switching,
+html.theme-switching * {
+  transition: none !important;
+}
+
 /* Pause animations ONLY when window is minimized/hidden — zero style recalculation overhead when visible */
 body.window-hidden * {
   animation-play-state: paused !important;

@@ -17,6 +17,7 @@ import ExtensionSetupToast from './components/ExtensionSetupToast.vue'
 import ExtensionSetupModal from './components/ExtensionSetupModal.vue'
 import { useExtensions } from './composables/useExtensions'
 import { isReaderFocusMode } from './composables/useReaderFocus'
+import { applyTheme } from './utils/theme'
 import {
   getUserSettings,
   updateUserSettings,
@@ -236,8 +237,7 @@ async function syncScheduler() {
 
     // Apply theme
     if (settings.theme) {
-      document.documentElement.setAttribute('data-theme', settings.theme)
-      localStorage.setItem('app-theme', settings.theme)
+      applyTheme(settings.theme)
     }
 
     if (!settings.reminders_enabled) return
