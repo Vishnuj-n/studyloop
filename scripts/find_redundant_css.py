@@ -259,7 +259,7 @@ def find_unused_selectors(rules, tokens, dynamic_prefixes, tag_tokens, is_global
 
             is_used = True
             if classes:
-                is_used = all(is_class_used(c, tokens, dynamic_prefixes, is_global) for c in classes)
+                is_used = any(is_class_used(c, tokens, dynamic_prefixes, is_global) for c in classes)
             if is_used and ids:
                 is_used = all(ident in tokens for ident in ids)
             if is_used and not classes and not ids and attr_names:
