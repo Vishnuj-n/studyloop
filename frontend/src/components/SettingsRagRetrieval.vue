@@ -403,21 +403,6 @@ h2 {
   line-height: 1.35;
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.2s ease-in-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (max-width: 860px) {
   .strategy-options {
     grid-template-columns: 1fr;

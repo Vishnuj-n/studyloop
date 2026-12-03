@@ -365,7 +365,7 @@ func (r *Repository) CompleteReadingWithGeneratedQuiz(taskID string, quizPayload
 	if taskID == "" {
 		return "", fmt.Errorf("task id is required")
 	}
-	if len(quizPayload.Questions) == 0 {
+	if len(quizPayload.Questions) == 0 && quizPayload.Mode != "feynman_only" {
 		return "", fmt.Errorf("quiz payload must include questions")
 	}
 	if quizPayload.PassingScore <= 0 {

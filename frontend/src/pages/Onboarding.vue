@@ -940,15 +940,13 @@ h2 {
   margin: -6px 0 4px; /* 8px grid */
 }
 
-.form-group:focus-within label,
-.form-group:focus-within legend {
+.form-group:focus-within label {
   color: var(--primary); /* Spec focus shift */
 }
 
 /* Password wrapper styles removed in favor of native browser toggles */
 
-.form-group > label:not(.checkbox-container),
-legend {
+.form-group > label:not(.checkbox-container) {
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;

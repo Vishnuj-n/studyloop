@@ -1449,12 +1449,6 @@ button:disabled {
   background: var(--surface-container-low);
 }
 
-.audio-overview-btn.active {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 14%, var(--surface-container-low));
-  border: 1px solid var(--outline-variant);
-}
-
 .error {
   color: #b42318;
   background: color-mix(in srgb, #b42318 12%, var(--surface-container-lowest));
@@ -1797,24 +1791,6 @@ button:disabled {
 .stage-actions-inline .copy-session-btn:hover:not(:disabled) {
   background: var(--surface-bright);
   border-color: var(--primary);
-}
-
-.stage-actions-inline .note-drawer-btn {
-  background: var(--surface-container-low, rgba(0, 0, 0, 0.05));
-  border: 1px solid var(--outline-variant);
-  color: var(--on-surface);
-  border-radius: 8px;
-}
-
-.stage-actions-inline .note-drawer-btn:hover:not(:disabled) {
-  background: var(--surface-bright);
-  border-color: var(--primary);
-}
-
-.stage-actions-inline .note-drawer-btn.active {
-  background: color-mix(in srgb, var(--primary) 18%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 50%, transparent);
-  color: var(--primary);
 }
 
 /* By default on desktop/wide viewports, inline actions are shown and overflow button is hidden */
