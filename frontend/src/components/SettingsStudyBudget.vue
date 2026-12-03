@@ -1,6 +1,26 @@
 <template>
   <article class="panel form-grid">
-    <h2>Study Budget & Routine</h2>
+    <h2>Study Budget &amp; Routine</h2>
+
+    <div class="form-group">
+      <label for="study-language">Study Language</label>
+      <!-- ponytail: reuse settings.preferred_language auto-save instead of separate API state -->
+      <select
+        id="study-language"
+        v-model="settings.preferred_language"
+        class="setting-select"
+        :disabled="disabled"
+      >
+        <option value="english">English (Default)</option>
+        <option value="kannada">Kannada (ಕನ್ನಡ)</option>
+        <option value="hindi">Hindi (हिन्दी)</option>
+        <option value="malayalam">Malayalam (മലയാളം)</option>
+        <option value="tamil">Tamil (தமிழ்)</option>
+      </select>
+      <p class="hint">
+        Language used for study notes, quizzes, flashcards, and tutor explanations.
+      </p>
+    </div>
 
     <div class="form-group">
       <label for="max-flashcards">Max Flashcards per Session</label>
@@ -66,7 +86,20 @@
     </div>
 
     <div class="form-group">
-      <label for="target-session-words">Target Reading Session Words</label>
+      <label for="target-session-words">Reading Chunk Size (Words)</label>
+      <div class="preset-chips-row" role="group" aria-label="Reading chunk size presets">
+        <button
+          v-for="preset in sessionSizePresets"
+          :key="preset.words"
+          type="button"
+          class="preset-chip"
+          :class="{ active: Number(settings.target_session_words) === preset.words }"
+          :disabled="disabled"
+          @click="settings.target_session_words = preset.words"
+        >
+          {{ preset.label }} ({{ preset.words.toLocaleString() }} · {{ preset.timeHint }})
+        </button>
+      </div>
       <input
         id="target-session-words"
         v-model.number="settings.target_session_words"
@@ -78,28 +111,35 @@
         required
       />
       <p class="hint">
-        Target word count per reading session (3,000 words ≈ 15 minutes of standard reading).
+        How much text goes into each reading session (reading time varies by topic difficulty).
       </p>
       <p v-if="hasTokenWarning" class="warning-hint">
-        Warning: {{ settings.target_session_words }} words (~{{ Math.round(settings.target_session_words * 1.3) }} tokens) may exceed your Max Input Tokens limit ({{ maxInputTokens }} tokens). Content may be truncated during quizzes.
+        Warning: {{ settings.target_session_words }} words (~{{ Math.round(settings.target_session_words * 1.3) }} tokens) exceeds your AI Context Limit ({{ maxInputTokens }} tokens). Enable Smart Text Compressor or raise the limit in AI &amp; Retrieval.
       </p>
     </div>
 
-    <div class="form-group">
-      <label for="min-session-words">Minimum Reading Session Words</label>
-      <input
-        id="min-session-words"
-        v-model.number="settings.min_session_words"
-        type="number"
-        min="0"
-        :max="settings.target_session_words || 20000"
-        step="500"
-        :disabled="disabled"
-      />
-      <p class="hint">
-        Minimum word threshold before ending a slice (set to 0 for automatic default).
-      </p>
-    </div>
+    <!-- ponytail: native <details> instead of JS toggle state -->
+    <details class="settings-details">
+      <summary>
+        Advanced chunk limits
+        <span v-if="Number(settings.min_session_words) > 0"> (Min: {{ settings.min_session_words }} words)</span>
+      </summary>
+      <div class="form-group" style="margin-top: 10px;">
+        <label for="min-session-words">Minimum Reading Session Words</label>
+        <input
+          id="min-session-words"
+          v-model.number="settings.min_session_words"
+          type="number"
+          min="0"
+          :max="settings.target_session_words || 20000"
+          step="500"
+          :disabled="disabled"
+        />
+        <p class="hint">
+          Minimum words before ending a slice (leave at 0 for automatic default).
+        </p>
+      </div>
+    </details>
 
     <TimeRangeInput
       :start-value="settings.study_start_time"
@@ -370,6 +410,12 @@ const props = defineProps({
 })
 
 const soundEnabled = ref(!isAudioMuted())
+
+const sessionSizePresets = [
+  { label: 'Short', words: 1500, timeHint: '~10 min' },
+  { label: 'Standard', words: 3000, timeHint: '~15–20 min' },
+  { label: 'Deep', words: 6000, timeHint: '~30–40 min' },
+]
 
 watch(soundEnabled, (enabled) => {
   setAudioMuted(!enabled)

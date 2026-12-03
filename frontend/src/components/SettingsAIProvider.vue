@@ -25,17 +25,17 @@
       </select>
     </div>
 
-    <div class="form-group">
+    <div v-if="llmSettings.fast.provider === 'custom'" class="form-group">
       <label for="settings-llm-base-url">Base URL</label>
       <input
         id="settings-llm-base-url"
         v-model="llmSettings.fast.base_url"
         type="url"
-        :placeholder="llmSettings.fast.provider === 'custom' ? 'e.g. http://localhost:11434/v1' : 'Managed by provider preset'"
-        :disabled="disabled || llmSettings.fast.provider !== 'custom'"
+        placeholder="e.g. http://localhost:11434/v1"
+        :disabled="disabled"
       />
-      <p v-if="llmSettings.fast.provider !== 'custom'" class="hint">
-        Automatically configured for {{ llmSettings.fast.provider }}. Switch Provider to "Custom" to set a custom endpoint.
+      <p class="hint">
+        OpenAI-compatible endpoint URL (e.g. Ollama, LM Studio, or self-hosted proxy).
       </p>
     </div>
 
@@ -98,7 +98,20 @@
     </div>
 
     <div class="form-group">
-      <label for="settings-llm-max-input">Max Input Tokens</label>
+      <label for="settings-llm-max-input">AI Context Limit (Tokens)</label>
+      <div class="preset-chips-row" role="group" aria-label="AI context limit presets">
+        <button
+          v-for="preset in tokenPresets"
+          :key="preset.tokens"
+          type="button"
+          class="preset-chip"
+          :class="{ active: (Number(llmSettings.fast.max_input_tokens) || 4000) === preset.tokens }"
+          :disabled="disabled"
+          @click="llmSettings.fast.max_input_tokens = preset.tokens"
+        >
+          {{ preset.label }}
+        </button>
+      </div>
       <input
         id="settings-llm-max-input"
         v-model.number="llmSettings.fast.max_input_tokens"
@@ -107,10 +120,10 @@
         min="500"
         :disabled="disabled"
       />
-      <p class="hint">Prompt token budget per request. Default is 4000 (safe for Groq/free tiers). Increase for Gemini or paid high-TPM tiers.</p>
+      <p class="hint">How much text the AI reads per request. Keep at 4,000 for Groq/free tiers; raise to 16,000+ for Gemini or paid plans to avoid truncation.</p>
       <p v-if="hasFastTokenWarning" class="warning-hint">
         <BaseIcon name="alert-triangle" size="13" />
-        <span>{{ llmSettings.fast.max_input_tokens || 4000 }} tokens may be lower than your Target Reading Session Words (~{{ Math.round((targetSessionWords || 3000) * 1.3) }} tokens for {{ targetSessionWords || 3000 }} words). Chapter text may be truncated during quizzes.</span>
+        <span>{{ llmSettings.fast.max_input_tokens || 4000 }} tokens may be lower than your Reading Chunk Size (~{{ Math.round((targetSessionWords || 3000) * 1.3) }} tokens for {{ targetSessionWords || 3000 }} words). Chapter text may be truncated during quizzes.</span>
       </p>
     </div>
 
@@ -150,17 +163,17 @@
           <option value="custom">Custom OpenAI-compatible</option>
         </select>
       </div>
-      <div class="form-group">
+      <div v-if="llmSettings.heavy.provider === 'custom'" class="form-group">
         <label for="settings-heavy-base-url">Heavy Base URL</label>
         <input
           id="settings-heavy-base-url"
           v-model="llmSettings.heavy.base_url"
           type="url"
-          :placeholder="llmSettings.heavy.provider === 'custom' ? 'e.g. http://localhost:11434/v1' : 'Managed by provider preset'"
-          :disabled="disabled || llmSettings.heavy.provider !== 'custom'"
+          placeholder="e.g. http://localhost:11434/v1"
+          :disabled="disabled"
         />
-        <p v-if="llmSettings.heavy.provider !== 'custom'" class="hint">
-          Automatically configured for {{ llmSettings.heavy.provider }}. Switch Provider to "Custom" to set a custom endpoint.
+        <p class="hint">
+          OpenAI-compatible endpoint URL for heavy tasks.
         </p>
       </div>
       <div class="form-group">
@@ -218,7 +231,7 @@
         </div>
       </div>
       <div class="form-group">
-        <label for="settings-heavy-max-input">Heavy Max Input Tokens</label>
+        <label for="settings-heavy-max-input">Heavy AI Context Limit (Tokens)</label>
         <input
           id="settings-heavy-max-input"
           v-model.number="llmSettings.heavy.max_input_tokens"
@@ -227,25 +240,25 @@
           min="500"
           :disabled="disabled"
         />
-        <p class="hint">Prompt token budget for heavy tasks (Socratic, syllabus, large context).</p>
+        <p class="hint">Token budget per request for heavy tasks (Socratic tutor, syllabus drafting, large context).</p>
       </div>
     </div>
 
-    <div v-if="settings" class="form-group" style="margin-top: 16px;">
-      <label for="settings-rate-limit-strategy">Rate Limit Strategy</label>
+    <div v-if="settings && !llmSettings.use_same_for_heavy" class="form-group" style="margin-top: 16px;">
+      <label for="settings-rate-limit-strategy">Rate Limit Protection</label>
       <select
         id="settings-rate-limit-strategy"
         v-model="settings.rate_limit_strategy"
         :disabled="disabled"
       >
-        <option value="STANDARD">Standard (Fail &amp; Cooldown on 429)</option>
-        <option value="PACED">Paced Smoothing (Swap to Heavy if Fast used within 60s)</option>
+        <option value="STANDARD">Standard (Auto-cooldown on rate limit)</option>
+        <option value="PACED">Paced Smoothing (Switch to Heavy if Fast used within 60s)</option>
       </select>
       <p class="hint">
         {{
           settings.rate_limit_strategy === 'PACED'
-            ? 'Automatically escalates requests to Heavy provider if Fast was called in the last 60s, avoiding free-tier TPM spikes.'
-            : 'Standard behavior: requests use Fast tier until a 429 error triggers a 45-second cooldown.'
+            ? 'Automatically routes follow-up requests to your Heavy provider if Fast was used in the last 60s, preventing free-tier rate-limit spikes.'
+            : 'Uses your Fast tier until a rate-limit (429) triggers an automatic 45-second cooldown.'
         }}
       </p>
     </div>
@@ -281,6 +294,12 @@ const testingFastLimits = ref(false)
 const testingHeavyLimits = ref(false)
 const fastRevision = ref(0)
 const heavyRevision = ref(0)
+
+const tokenPresets = [
+  { label: '4,000 (Free Tier Safe)', tokens: 4000 },
+  { label: '16,000 (Standard)', tokens: 16000 },
+  { label: '64,000 (Long Context)', tokens: 64000 },
+]
 
 watch(
   () => [

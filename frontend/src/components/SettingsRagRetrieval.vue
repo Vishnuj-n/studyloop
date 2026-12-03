@@ -4,16 +4,20 @@
     <article class="panel form-grid">
       <div class="panel-header-row">
         <div>
-          <h2>Local AI Retrieval (RAG)</h2>
+          <div class="title-with-tag">
+            <h2>Smart Textbook Search (Local AI)</h2>
+            <span class="benefit-tag learning-tag">Improves Learning</span>
+            <span class="benefit-tag cost-tag">Saves Cost</span>
+          </div>
           <p class="hint">
-            Preload local ONNX embedding models and SQLite vector index for instant, context-grounded Q&amp;A.
+            Searches your uploaded books offline so the AI gives accurate, page-cited answers without reading entire chapters.
           </p>
         </div>
         <div class="panel-header-actions">
           <div
             v-if="isSettingUpRag"
             class="rag-status-badge status-setting-up"
-            title="Local embedding engine initialization is in progress"
+            title="Local search index initialization is in progress"
           >
             <span class="status-dot pulse"></span>
             <span>Setting Up{{ ragStatus ? ` (${ragStatus})` : '...' }}</span>
@@ -21,18 +25,18 @@
           <div
             v-else-if="settings.rag_enabled"
             class="rag-status-badge status-ready"
-            title="ONNX vector embeddings loaded and active in RAM"
+            title="Local search index loaded and ready"
           >
             <span class="status-dot active"></span>
-            <span>Active in RAM / Ready</span>
+            <span>Ready</span>
           </div>
           <div
             v-else
             class="rag-status-badge status-dormant"
-            title="RAG embeddings are currently disabled"
+            title="Smart textbook search is currently off"
           >
             <span class="status-dot"></span>
-            <span>Dormant / Off</span>
+            <span>Off</span>
           </div>
 
           <button
@@ -51,35 +55,41 @@
       <SettingsToggle
         :model-value="settings.rag_enabled"
         :disabled="disabled"
-        title="Enable Local AI Retrieval (RAG)"
-        hint="Preloads local embedding models for deep contextual Q&A across your textbooks. Unticking unloads embeddings from memory."
+        title="Enable Smart Textbook Search"
+        hint="Keeps local textbook search ready in memory for fast, accurate Q&A. Turn off to free RAM."
         @update:model-value="$emit('rag-toggle', $event)"
       />
 
       <!-- Sub-settings for RAG Scopes -->
-      <div v-if="settings.rag_enabled" class="rag-sub-settings animate-fade-in">
-        <h4 class="sub-heading">Retrieval Access Scopes</h4>
-        <SettingsToggle
-          v-model="settings.rag_notebook_chapter"
-          :disabled="disabled"
-          title="Enable Tutor from Notebook Chapters"
-          hint="Allows accessing Socratic RAG directly from notebook chapter details."
-        />
+      <!-- ponytail: native <details> instead of JS toggle state -->
+      <details v-if="settings.rag_enabled" class="settings-details">
+        <summary>
+          Where search is enabled ({{ [settings.rag_notebook_chapter, settings.rag_entire_notebook, settings.rag_queue_study].filter(Boolean).length }}/3 active)
+        </summary>
+        <div class="rag-sub-settings" style="margin-top: 10px;">
+          <h4 class="sub-heading">Search Scopes</h4>
+          <SettingsToggle
+            v-model="settings.rag_notebook_chapter"
+            :disabled="disabled"
+            title="Enable Tutor from Notebook Chapters"
+            hint="Allows asking the AI Tutor directly from notebook chapter details."
+          />
 
-        <SettingsToggle
-          v-model="settings.rag_entire_notebook"
-          :disabled="disabled"
-          title="Enable RAG for Entire Book"
-          hint="Allows general queries scoped to the selected textbook in the Tutor interface."
-        />
+          <SettingsToggle
+            v-model="settings.rag_entire_notebook"
+            :disabled="disabled"
+            title="Enable Search Across Entire Book"
+            hint="Allows searching across the whole textbook inside the Tutor interface."
+          />
 
-        <SettingsToggle
-          v-model="settings.rag_queue_study"
-          :disabled="disabled"
-          title="Enable Tutor in Queue Study Sessions"
-          hint="Shows an optional Tutor panel inside active reading study sessions."
-        />
-      </div>
+          <SettingsToggle
+            v-model="settings.rag_queue_study"
+            :disabled="disabled"
+            title="Enable Tutor in Study Sessions"
+            hint="Shows an optional AI Tutor panel inside active reading study sessions."
+          />
+        </div>
+      </details>
     </article>
 
     <!-- AI Tutor Persona & Style -->

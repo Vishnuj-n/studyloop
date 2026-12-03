@@ -1,9 +1,11 @@
 <template>
   <article class="panel form-grid">
-    <h2>Quiz Failure Rescue</h2>
+    <div class="title-with-tag">
+      <h2 style="margin: 0;">Quiz Failure Rescue</h2>
+      <span class="benefit-tag learning-tag">Improves Learning</span>
+    </div>
     <p class="hint" style="margin-top: -10px; margin-bottom: 8px">
-      Choose what happens when you fail a quiz. Customize the remediation track to match your study
-      style.
+      Choose what happens when you fail a quiz so you can recover gaps without getting stuck.
     </p>
 
     <div class="form-group">
@@ -50,9 +52,9 @@
     </div>
 
     <div class="form-group" style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));">
-      <label style="display: block; margin-bottom: 8px;">Post-Reading Synthesis &amp; Conceptual Articulation</label>
+      <label style="display: block; margin-bottom: 8px;">End-of-Reading Recall Check</label>
       <p class="hint" style="margin-top: -4px; margin-bottom: 12px;">
-        Choose how you articulate what you learned (pick one method or turn off).
+        Choose if and how you summarize what you learned in your own words after reading.
       </p>
 
       <div class="strategy-options">
@@ -70,7 +72,7 @@
           <div class="option-content">
             <span class="option-title">In-Quiz Reflection (Feynman)</span>
             <span class="option-desc">
-              Optional 2&ndash;4 sentence synthesis prompt at the bottom of the quiz before submission with AI feedback.
+              Optional 2&ndash;4 sentence summary at the bottom of the quiz with instant AI feedback.
             </span>
           </div>
         </label>
@@ -87,9 +89,9 @@
             style="cursor: pointer"
           />
           <div class="option-content">
-            <span class="option-title">Feynman Only (0-Latency)</span>
+            <span class="option-title">Instant Recall Only (No Quiz)</span>
             <span class="option-desc">
-              Skips MCQ generation completely for an instant voice/text understanding check after reading.
+              Skips multiple-choice questions for a quick voice/text explanation check right after reading.
             </span>
           </div>
         </label>
@@ -106,9 +108,9 @@
             style="cursor: pointer"
           />
           <div class="option-content">
-            <span class="option-title">Examiner Viva Challenge</span>
+            <span class="option-title">Viva Bonus Challenge</span>
             <span class="option-desc">
-              Pure MCQs during the quiz; upon passing, offers an oral/written Viva exam challenge for bonus XP &amp; loot.
+              Standard quiz first; after passing, unlocks an oral/written Viva challenge for bonus XP &amp; loot.
             </span>
           </div>
         </label>
@@ -125,9 +127,9 @@
             style="cursor: pointer"
           />
           <div class="option-content">
-            <span class="option-title">Off (MCQ Only)</span>
+            <span class="option-title">Off (Quiz Only)</span>
             <span class="option-desc">
-              Standard multiple-choice quiz only. No reflection prompt or Viva challenge banner.
+              Standard multiple-choice quiz only, with no extra reflection prompt or Viva challenge.
             </span>
           </div>
         </label>

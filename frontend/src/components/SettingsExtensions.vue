@@ -2,10 +2,14 @@
   <div class="settings-extensions-container">
     <!-- AI Audio Overview -->
     <article class="panel form-grid">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-        <h2 style="margin: 0;">AI Audio Overview (Edge-TTS)</h2>
+      <div class="card-header-row">
+        <div class="title-with-tag">
+          <h2 style="margin: 0;">AI Audio Overview (Edge-TTS)</h2>
+          <span class="benefit-tag learning-tag">Improves Learning</span>
+        </div>
         <span class="global-badge"><BaseIcon name="globe" size="12" /> Global</span>
       </div>
+      <p class="hint card-intro">Turns reading chapters into spoken podcast summaries for hands-free review.</p>
       <div class="form-group">
         <label for="audio-voice">Voice Persona</label>
         <select
@@ -44,47 +48,51 @@
 
     <!-- Prompt & Context Compressor -->
     <article class="panel form-grid">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-        <h2 style="margin: 0;">Prompt &amp; Context Compressor (LLMLingua-2)</h2>
+      <div class="card-header-row">
+        <div class="title-with-tag">
+          <h2 style="margin: 0;">Smart Text Compressor (LLMLingua-2)</h2>
+          <span class="benefit-tag cost-tag">Saves Cost</span>
+        </div>
         <span class="global-badge"><BaseIcon name="globe" size="12" /> Global</span>
       </div>
+      <p class="hint card-intro">Shrinks long textbook passages locally before sending them to the AI, cutting token usage and API costs.</p>
       <div class="form-group">
-        <label for="compressor-mode">Compression Operating Mode</label>
+        <label for="compressor-mode">When to Compress</label>
         <select
           id="compressor-mode"
           v-model="compressorMode"
           class="setting-select"
           :disabled="disabled"
         >
-          <option value="OVER_LIMIT">Dynamic Budget (Default - Compresses only when exceeding session/model limit)</option>
-          <option value="ALWAYS">Always Compress (Max efficiency - Compresses all chunks)</option>
-          <option value="DISABLED">Disabled (Bypass compression - Full raw text)</option>
+          <option value="OVER_LIMIT">Only When Needed (Recommended — compresses if text exceeds limit)</option>
+          <option value="ALWAYS">Always Compress (Maximum cost savings on every chunk)</option>
+          <option value="DISABLED">Off (Send full raw text)</option>
         </select>
         <p v-if="compressorMode === 'OVER_LIMIT'" class="hint">
-           <strong>Dynamic Budget:</strong> Automatically evaluates token counts and triggers LLMLingua-2 compression only if notes exceed your session budget or 70% of LLM max context.
+           <strong>Only When Needed:</strong> Automatically shrinks notes only when they exceed your session budget or 70% of your AI Context Limit.
         </p>
         <p v-else-if="compressorMode === 'ALWAYS'" class="hint">
-           <strong>Always Compress:</strong> Unconditionally runs background BERT compression on all study chunks (≥ 25 words) down to the target retention rate.
+           <strong>Always Compress:</strong> Shrinks all study chunks (≥ 25 words) to your selected compression level before calling the AI.
         </p>
         <p v-else class="hint">
-           <strong>Disabled:</strong> Background token compression is disabled. Raw notes and textbook text are passed directly to LLM prompts.
+           <strong>Off:</strong> Raw notes and textbook excerpts are sent directly to the AI without compression.
         </p>
       </div>
 
       <div v-if="compressorMode !== 'DISABLED'" class="form-group">
-        <label for="compressor-rate">Target Token Retention Rate</label>
+        <label for="compressor-rate">Compression Strength</label>
         <select
           id="compressor-rate"
           v-model.number="compressorRate"
           class="setting-select"
           :disabled="disabled"
         >
-          <option :value="0.80">80% Retention (Recommended - ~20% token savings, full nuance preserved)</option>
-          <option :value="0.70">70% Retention (~30% token savings, balanced)</option>
-          <option :value="0.60">60% Retention (~40% token savings, high pruning)</option>
-          <option :value="0.50">50% Retention (~50% token savings, maximum compactness)</option>
+          <option :value="0.80">Light — Keep 80% (~20% cost savings, best detail)</option>
+          <option :value="0.70">Balanced — Keep 70% (~30% cost savings)</option>
+          <option :value="0.60">Strong — Keep 60% (~40% cost savings)</option>
+          <option :value="0.50">Maximum — Keep 50% (~50% cost savings, most compact)</option>
         </select>
-        <p class="hint">Target token retention ratio. LLMLingua-2 removes redundant syntax while preserving core entities and logic.</p>
+        <p class="hint">Removes filler words while keeping key concepts, formulas, and entities intact.</p>
       </div>
 
       <div v-if="configError" class="error-banner">
@@ -94,8 +102,11 @@
 
     <!-- Text Simplifier -->
     <article class="panel form-grid">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-        <h2 style="margin: 0;">Text Simplifier</h2>
+      <div class="card-header-row">
+        <div class="title-with-tag">
+          <h2 style="margin: 0;">Text Simplifier</h2>
+          <span class="benefit-tag learning-tag">Improves Learning</span>
+        </div>
         <span class="global-badge"><BaseIcon name="globe" size="12" /> Global</span>
       </div>
       <div class="form-group">
@@ -118,8 +129,11 @@
 
     <!-- YouTube & Video Ingestion -->
     <article class="panel form-grid">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-        <h2 style="margin: 0;">YouTube Ingestion &amp; Video Playback</h2>
+      <div class="card-header-row">
+        <div class="title-with-tag">
+          <h2 style="margin: 0;">YouTube Ingestion &amp; Video Playback</h2>
+          <span class="benefit-tag learning-tag">Improves Learning</span>
+        </div>
         <span class="global-badge"><BaseIcon name="globe" size="12" /> Global</span>
       </div>
 
@@ -309,6 +323,18 @@ select:focus {
   border-radius: 8px;
   background: color-mix(in srgb, #ef4444 10%, transparent);
   border: 1px solid var(--outline-variant);
+}
+
+.card-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.card-intro {
+  margin-top: -10px;
 }
 </style>
 
