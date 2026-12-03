@@ -215,7 +215,7 @@ func (a *App) UpdateUserSettings(s models.UserSettings) map[string]interface{} {
 		s.NotesModelTier = "fast"
 	}
 	s.QuizSynthesisMode = strings.ToLower(strings.TrimSpace(s.QuizSynthesisMode))
-	if s.QuizSynthesisMode != "viva" && s.QuizSynthesisMode != "off" && s.QuizSynthesisMode != "feynman" {
+	if s.QuizSynthesisMode != "viva" && s.QuizSynthesisMode != "off" && s.QuizSynthesisMode != "feynman" && s.QuizSynthesisMode != "feynman_only" {
 		s.QuizSynthesisMode = "feynman"
 	}
 	if s.MaxActiveNotebooks < 0 || s.MaxActiveNotebooks > maxActiveNotebooksLimit {

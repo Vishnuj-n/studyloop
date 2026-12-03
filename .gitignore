@@ -40,5 +40,7 @@ repomix-output-*
 repomix*.xml
 repomix*.txt
 repomix*.json
+repomix*.md
 .repomixignore
 unvibecode_results/
+.ci-remediation/

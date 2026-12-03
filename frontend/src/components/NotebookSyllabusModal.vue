@@ -131,7 +131,7 @@
           :disabled="isCleaning"
           @click="$emit('ai-cleanup')"
         >
-          {{ isCleaning ? 'Cleaning up...' : 'AI Clean Up' }}
+          {{ isCleaning ? 'Processing...' : (fallbackUsed ? 'Auto-Detect Chapters' : 'Clean Bookmarks') }}
         </button>
         <button type="button" class="btn-secondary" :disabled="isCleaning" @click="close">
           Cancel

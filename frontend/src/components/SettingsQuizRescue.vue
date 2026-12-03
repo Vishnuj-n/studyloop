@@ -77,6 +77,25 @@
 
         <label
           class="strategy-option"
+          :class="{ active: settings.quiz_synthesis_mode === 'feynman_only' }"
+        >
+          <input
+            v-model="settings.quiz_synthesis_mode"
+            type="radio"
+            value="feynman_only"
+            :disabled="disabled"
+            style="cursor: pointer"
+          />
+          <div class="option-content">
+            <span class="option-title">Feynman Only (0-Latency)</span>
+            <span class="option-desc">
+              Skips MCQ generation completely for an instant voice/text understanding check after reading.
+            </span>
+          </div>
+        </label>
+
+        <label
+          class="strategy-option"
           :class="{ active: settings.quiz_synthesis_mode === 'viva' }"
         >
           <input

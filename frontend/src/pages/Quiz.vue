@@ -371,7 +371,7 @@
     </article>
 
     <!-- Empty state: no questions -->
-    <article v-else-if="questions.length === 0 && !generating" class="state-panel">
+    <article v-else-if="questions.length === 0 && quizMode !== 'feynman_only' && !generating" class="state-panel">
       <p class="state-text">No quiz questions found for this task.</p>
       <button
         v-if="isMilestoneExam"
@@ -418,25 +418,35 @@
         </div>
       </article>
 
-      <!-- Optional Feynman Reflection Card -->
-      <article v-if="synthesisMode === 'feynman'" class="question-card feynman-reflection-card">
+      <!-- Feynman Reflection / Understanding Check Card -->
+      <article v-if="synthesisMode === 'feynman' || quizMode === 'feynman_only'" class="question-card feynman-reflection-card">
         <div class="feynman-header">
           <span class="feynman-badge">
             <BaseIcon name="sparkles" size="14" />
-            <span>Self-Explanation &bull; Optional</span>
+            <span>{{ quizMode === 'feynman_only' ? 'Understanding Check' : 'Self-Explanation &bull; Optional' }}</span>
           </span>
           <span class="feynman-hint">Explain in your own words to check your mental model</span>
+          <button
+            v-if="quizMode === 'feynman_only'"
+            type="button"
+            class="secondary-btn"
+            style="margin-left: auto; padding: 2px 8px; font-size: 12px;"
+            @click="feynmanPromptIndex = (feynmanPromptIndex + 1) % feynmanPrompts.length"
+          >
+            Switch prompt
+          </button>
         </div>
         <p class="question-prompt feynman-prompt">
-          What was the core insight or mechanism of this section? (2&ndash;4 sentences)
+          {{ quizMode === 'feynman_only' ? currentFeynmanPrompt : 'What was the core insight or mechanism of this section? (2–4 sentences)' }}
         </p>
         <div class="reflection-input-shell">
           <textarea
             v-model="feynmanReflection"
             class="feynman-textarea"
             placeholder="In my own words, the key idea here is..."
-            rows="3"
+            :rows="quizMode === 'feynman_only' ? 6 : 3"
             :disabled="submitting"
+            @input="saveFeynmanDraft"
           ></textarea>
         </div>
       </article>
@@ -629,6 +639,20 @@ const result = ref(null)
 const generatingFlashcards = ref(false)
 const feynmanReflection = ref('')
 const synthesisMode = ref('feynman')
+const quizMode = ref('')
+const feynmanPromptIndex = ref(0)
+const feynmanPrompts = [
+  'Explain the core mechanism or argument of this section as if teaching a peer.',
+  'What problem does this section solve, and how does the solution work step by step?',
+  'Summarize the most important concepts here and how they connect to each other.',
+  'What would break or fail if the main idea in this section were missing or wrong?'
+]
+const currentFeynmanPrompt = computed(() => feynmanPrompts[feynmanPromptIndex.value % feynmanPrompts.length])
+function saveFeynmanDraft() {
+  if (taskID.value) {
+    localStorage.setItem(`feynman_draft_${taskID.value}`, feynmanReflection.value)
+  }
+}
 
 function getCalibrationClass(calibration) {
   const c = String(calibration || '').toLowerCase()
@@ -670,6 +694,9 @@ const taskID = computed(() => {
 })
 
 const allAnswered = computed(() => {
+  if (quizMode.value === 'feynman_only') {
+    return feynmanReflection.value.trim().length > 0
+  }
   if (questions.value.length === 0) {
     return false
   }
@@ -680,6 +707,7 @@ const allAnswered = computed(() => {
 
 const submitButtonLabel = computed(() => {
   if (submitting.value) return 'Scoring…'
+  if (quizMode.value === 'feynman_only') return 'Submit Understanding Check'
   if (feynmanReflection.value.trim()) return 'Submit Quiz with Reflection'
   return 'Submit Quiz'
 })
@@ -778,6 +806,10 @@ async function loadQuizTask() {
       }
     }
 
+    quizMode.value = payload?.mode || ''
+    if (quizMode.value === 'feynman_only' && taskID.value) {
+      feynmanReflection.value = localStorage.getItem(`feynman_draft_${taskID.value}`) || ''
+    }
     questions.value = Array.isArray(payload?.questions) ? payload.questions : []
     if (task.task_type === 'MILESTONE_EXAM') {
       isMilestoneExam.value = true

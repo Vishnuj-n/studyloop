@@ -63,7 +63,7 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 
 	switch req.Event {
 	case EventCompleteReading:
-		if req.QuizPayload == nil || len(req.QuizPayload.Questions) == 0 {
+		if req.QuizPayload == nil || (len(req.QuizPayload.Questions) == 0 && req.QuizPayload.Mode != "feynman_only") {
 			return TransitionResult{}, fmt.Errorf("quiz payload is required to complete reading")
 		}
 		quizTaskID, err := s.repo.CompleteReadingWithGeneratedQuiz(req.TaskID, *req.QuizPayload)
