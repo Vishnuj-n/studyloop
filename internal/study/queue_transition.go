@@ -83,8 +83,8 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		}, nil
 
 	case EventSubmitQuiz:
-		if len(req.QuizAnswers) == 0 {
-			return TransitionResult{}, fmt.Errorf("quiz answers are required to submit quiz")
+		if len(req.QuizAnswers) == 0 && strings.TrimSpace(req.ReflectionText) == "" {
+			return TransitionResult{}, fmt.Errorf("quiz answers or reflection are required to submit quiz")
 		}
 		res, err := s.SubmitQuizAttemptWithReflection(req.TaskID, req.QuizAnswers, req.ReflectionText)
 		if err != nil {
