@@ -973,6 +973,10 @@ func TestMilestoneExamTriggers(t *testing.T) {
 	if err := testRepo.UpdateTopicPageBounds(topic1, 1, 10); err != nil {
 		t.Fatalf("UpdateTopicPageBounds ch1 failed: %v", err)
 	}
+	// Mark Chapter 1 as fully read so EventCompleteFlashcards does not auto-seed a new PENDING READING task for topic1.
+	if _, err := testRepo.ExecForTest(`UPDATE topics SET current_page_cursor = 10, status = 'completed' WHERE id = ?`, topic1); err != nil {
+		t.Fatalf("mark ch1 read failed: %v", err)
+	}
 	if err := testRepo.EnsureTopic(topic2, "Chapter 2 Short"); err != nil {
 		t.Fatalf("EnsureTopic ch2 failed: %v", err)
 	}

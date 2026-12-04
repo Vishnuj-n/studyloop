@@ -9,6 +9,7 @@ Checks:
 """
 
 import argparse
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -74,51 +75,88 @@ def strip_css_comments(style_content):
     return "".join(out)
 
 
+class _VueSFCParser(HTMLParser):
+    """HTMLParser-based extractor for top-level Vue SFC template, script, and style blocks."""
+
+    def __init__(self, file_content):
+        super().__init__(convert_charrefs=False)
+        self.file_content = file_content
+        self._line_offsets = [0]
+        for idx, ch in enumerate(file_content):
+            if ch == '\n':
+                self._line_offsets.append(idx + 1)
+
+        self.template_depth = 0
+        self.tmpl_start = None
+        self.template_content = ""
+
+        self.in_script = False
+        self.script_chunks = []
+        self.script_blocks = []
+
+        self.in_style = False
+        self.style_start = None
+        self.style_attrs = ""
+        self.style_scoped = False
+        self.style_blocks = []
+
+    def _pos_to_index(self, pos):
+        lineno, col = pos
+        if 1 <= lineno <= len(self._line_offsets):
+            return self._line_offsets[lineno - 1] + col
+        return len(self.file_content)
+
+    def handle_starttag(self, tag, attrs):
+        tag_lower = tag.lower()
+        if tag_lower == "template":
+            if self.template_depth == 0:
+                start_text = self.get_starttag_text() or ""
+                self.tmpl_start = self._pos_to_index(self.getpos()) + len(start_text)
+            self.template_depth += 1
+        elif tag_lower == "script" and self.template_depth == 0:
+            self.in_script = True
+            self.script_chunks = []
+        elif tag_lower == "style" and self.template_depth == 0:
+            self.in_style = True
+            start_text = self.get_starttag_text() or ""
+            self.style_start = self._pos_to_index(self.getpos()) + len(start_text)
+            self.style_scoped = any(name.lower() == "scoped" for name, _ in attrs)
+            self.style_attrs = start_text[len("<style"):-1] if len(start_text) > 7 else ""
+
+    def handle_data(self, data):
+        if self.in_script:
+            self.script_chunks.append(data)
+
+    def handle_endtag(self, tag):
+        tag_lower = tag.lower()
+        if tag_lower == "template" and self.template_depth > 0:
+            self.template_depth -= 1
+            if self.template_depth == 0 and self.tmpl_start is not None and not self.template_content:
+                tmpl_end = self._pos_to_index(self.getpos())
+                self.template_content = self.file_content[self.tmpl_start:tmpl_end]
+        elif tag_lower == "script" and self.in_script:
+            self.script_blocks.append("".join(self.script_chunks))
+            self.in_script = False
+            self.script_chunks = []
+        elif tag_lower == "style" and self.in_style:
+            style_end = self._pos_to_index(self.getpos())
+            content = self.file_content[self.style_start:style_end]
+            self.style_blocks.append({
+                "attrs": self.style_attrs,
+                "content": content,
+                "scoped": self.style_scoped,
+                "start_pos": self.style_start,
+            })
+            self.in_style = False
+            self.style_start = None
+
+
 def extract_blocks(file_content):
     """Extracts top-level template (handling nested <template> tags), script, and style blocks."""
-    # Find <script> and <style> ranges first so we don't confuse tags inside them
-    script_re = re.compile(r'<script([^>]*)>(.*?)</script\s*>', re.DOTALL | re.IGNORECASE)
-    style_re = re.compile(r'<style([^>]*)>(.*?)</style\s*>', re.DOTALL | re.IGNORECASE)
-
-    script_content = "\n".join(m.group(2) for m in script_re.finditer(file_content))
-
-    style_blocks = []
-    for m in style_re.finditer(file_content):
-        attrs = m.group(1)
-        style_blocks.append({
-            "attrs": attrs,
-            "content": m.group(2),
-            "scoped": bool(re.search(r'\bscoped\b', attrs)),
-            "start_pos": m.start(2),
-        })
-
-    # Mask <script> and <style> regions before scanning for balanced <template>
-    masked = list(file_content)
-    for pattern in (script_re, style_re):
-        for m in pattern.finditer(file_content):
-            for idx in range(m.start(), m.end()):
-                if masked[idx] != '\n':
-                    masked[idx] = ' '
-    masked_str = "".join(masked)
-
-    template_content = ""
-    tag_re = re.compile(r'<(/?)template\b([^>]*)>', re.IGNORECASE)
-    depth = 0
-    tmpl_start = None
-    for m in tag_re.finditer(masked_str):
-        is_closing = m.group(1) == '/'
-        is_self_closing = m.group(2).rstrip().endswith('/')
-        if not is_closing and not is_self_closing:
-            if depth == 0:
-                tmpl_start = m.end()
-            depth += 1
-        elif is_closing and depth > 0:
-            depth -= 1
-            if depth == 0 and tmpl_start is not None:
-                template_content = file_content[tmpl_start:m.start()]
-                break
-
-    return template_content, script_content, style_blocks
+    parser = _VueSFCParser(file_content)
+    parser.feed(file_content)
+    parser.close()
+    return parser.template_content, "\n".join(parser.script_blocks), parser.style_blocks
 
 
 def parse_css_rules(style_content, start_pos, full_content):
