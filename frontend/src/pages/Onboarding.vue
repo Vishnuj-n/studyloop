@@ -8,12 +8,12 @@
       </div>
 
       <div class="progress-bar">
-        <div class="progress-fill" :style="{ width: `${(step - 1) * 20}%` }"></div>
+        <div class="progress-fill" :style="{ width: `${(step - 1) * 50}%` }"></div>
       </div>
 
       <div class="steps-deck">
-        <!-- Step 1: Profile and Goal -->
-        <div class="step-container" :class="{ 'is-active': step === 1, 'is-hidden': step !== 1 }">
+        <!-- Step 1: Profile, Language & Theme -->
+        <div v-if="step === 1" class="step-container">
           <h2>1. Create Your Study Profile</h2>
           <p class="description">
             Profiles group your textbooks and deadlines. E.g. "UPSC Prep" or "Semester Finals".
@@ -89,146 +89,58 @@
             </div>
           </div>
 
-          <div class="button-row">
-            <button class="action-button" :disabled="!isStep1Valid" @click="step = 2">Next Step</button>
+          <div class="form-group">
+            <label for="study-language">Study Language</label>
+            <select id="study-language" v-model="preferredLanguage">
+              <option value="english">English (Default)</option>
+              <option value="kannada">Kannada (ಕನ್ನಡ)</option>
+              <option value="hindi">Hindi (हिन्दी)</option>
+              <option value="malayalam">Malayalam (മലയാളം)</option>
+              <option value="tamil">Tamil (தமிழ்)</option>
+            </select>
           </div>
-        </div>
-
-        <!-- Step 2: Study & Remediation Preferences -->
-        <div class="step-container" :class="{ 'is-active': step === 2, 'is-hidden': step !== 2 }">
-          <h2>2. Study Preferences</h2>
-          <p class="description">
-            Configure spaced repetition review limits and your quiz remediation rescue track.
-          </p>
 
           <div class="form-group">
-            <label for="max-flashcards">Max Flashcards per Session</label>
-            <input
-              id="max-flashcards"
-              v-model.number="maxFlashcards"
-              type="number"
-              min="5"
-              max="200"
-              step="5"
-              required
-            />
-            <p class="hint">
-              Caps spaced repetition reviews active in any single study session.
-            </p>
-          </div>
+            <label>Theme</label>
+            <div class="theme-grid">
+              <button
+                type="button"
+                class="theme-card"
+                :class="{ active: selectedTheme === 'dark-gruvbox' }"
+                @click="selectTheme('dark-gruvbox')"
+              >
+                <div class="theme-preview dark-gruvbox">
+                  <span class="preview-dot primary"></span>
+                  <span class="preview-dot surface"></span>
+                </div>
+                <span class="theme-label">Gruvbox Dark</span>
+              </button>
 
-          <fieldset class="form-group" style="border: none; padding: 0; margin: 0 0 12px 0;">
-            <legend style="border: 0; padding: 0; margin: 0 0 4px; display: block;">Quiz Failure Rescue Track</legend>
-            <p class="hint" style="margin-bottom: 8px">
-              Choose what happens when you fail a quiz. Customize the remediation track to match your study style.
-            </p>
-            <div class="strategy-options">
-              <div class="strategy-option" :class="{ active: defaultRemedialStrategy === 'FAST' }">
-                <input
-                  id="strategy-fast"
-                  v-model="defaultRemedialStrategy"
-                  name="defaultRemedialStrategy"
-                  type="radio"
-                  value="FAST"
-                  style="cursor: pointer"
-                />
-                <label for="strategy-fast" class="option-content">
-                  <span class="option-title">Fast Track</span>
-                  <span class="option-desc">Go directly to Socratic AI tutor (deeper conceptual encoding)</span>
-                </label>
-              </div>
-
-              <div class="strategy-option" :class="{ active: defaultRemedialStrategy === 'CLASSIC' }">
-                <input
-                  id="strategy-classic"
-                  v-model="defaultRemedialStrategy"
-                  name="defaultRemedialStrategy"
-                  type="radio"
-                  value="CLASSIC"
-                  style="cursor: pointer"
-                />
-                <label for="strategy-classic" class="option-content">
-                  <span class="option-title">Classic Track</span>
-                  <span class="option-desc">Reread text first, then Socratic tutor if you fail again</span>
-                </label>
-              </div>
+              <button
+                type="button"
+                class="theme-card"
+                :class="{ active: selectedTheme === 'light-classic' }"
+                @click="selectTheme('light-classic')"
+              >
+                <div class="theme-preview light-classic">
+                  <span class="preview-dot primary"></span>
+                  <span class="preview-dot surface"></span>
+                </div>
+                <span class="theme-label">Light Classic</span>
+              </button>
             </div>
-          </fieldset>
-
-          <div class="routine-card">
-            <label class="checkbox-container" for="reminders-enabled">
-              <input
-                id="reminders-enabled"
-                v-model="remindersEnabled"
-                type="checkbox"
-                class="checkbox-input"
-              />
-              <div class="check-label">
-                <span class="check-title">In-App Study Session Alerts</span>
-                <p class="hint">Play a gentle chime and show a banner when your scheduled study time ({{ studyStartTime }} – {{ studyEndTime }}) starts or ends while using StudyLoop.</p>
-              </div>
-            </label>
-
-            <div class="cal-sync-row">
-              <span class="cal-sync-label">Sync to Calendar:</span>
-              <div class="cal-btn-group">
-                <button
-                  type="button"
-                  class="onboarding-cal-btn"
-                  title="Add recurring daily study session to Google Calendar"
-                  @click="addGoogleCalendar"
-                >
-                  + Google
-                </button>
-                <button
-                  type="button"
-                  class="onboarding-cal-btn"
-                  title="Add recurring daily study session to Outlook Web"
-                  @click="addOutlookCalendar"
-                >
-                  + Outlook
-                </button>
-                <button
-                  type="button"
-                  class="onboarding-cal-btn"
-                  title="Download standard .ics file for Apple Calendar, Windows, or Thunderbird"
-                  @click="downloadCalendarICS"
-                >
-                  Download .ics
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="check-group">
-            <label class="checkbox-container" for="analytics-enabled">
-              <input
-                id="analytics-enabled"
-                v-model="analyticsEnabled"
-                type="checkbox"
-                class="checkbox-input"
-              />
-              <div class="check-label">
-                <span class="check-title">Help make StudyLoop better</span>
-                <p class="hint">
-                  Share lightweight, anonymous study metrics (like quiz completion rates) to help improve study tools. Zero personal data, files, or notes ever leave your device.
-                </p>
-              </div>
-            </label>
           </div>
 
           <div class="button-row">
-            <button class="secondary-button" @click="step = 1">Back</button>
-            <button class="action-button" :disabled="!isStep2Valid" @click="step = 3">Next Step</button>
+            <button class="action-button" :disabled="!isStep1Valid" @click="goToStep(2)">Next Step</button>
           </div>
         </div>
 
-        <!-- Step 3: LLM Provider -->
-        <div class="step-container" :class="{ 'is-active': step === 3, 'is-hidden': step !== 3 }">
-          <h2>3. AI Provider</h2>
+        <!-- Step 2: AI Setup -->
+        <div v-else-if="step === 2" class="step-container">
+          <h2>2. AI Setup</h2>
           <p class="description">
-            Choose an OpenAI-compatible provider. API keys are stored in your OS credential manager,
-            not SQLite.
+            Choose your AI provider and paste your API key.
           </p>
 
           <div class="form-group">
@@ -246,7 +158,7 @@
             </select>
           </div>
 
-          <div class="form-group">
+          <div v-if="llmFast.provider === 'custom'" class="form-group">
             <label for="llm-base-url">Base URL</label>
             <input
               id="llm-base-url"
@@ -304,7 +216,7 @@
                 <option value="custom">Custom OpenAI-compatible</option>
               </select>
             </div>
-            <div class="form-group">
+            <div v-if="llmHeavy.provider === 'custom'" class="form-group">
               <label for="heavy-base-url">Heavy Base URL</label>
               <input
                 id="heavy-base-url"
@@ -388,7 +300,7 @@
           </div>
 
           <div class="button-row">
-            <button class="secondary-button" @click="step = 2">Back</button>
+            <button class="secondary-button" @click="goToStep(1)">Back</button>
             <button
               class="action-button"
               :disabled="llmSaving || presetLoading || !isLLMStepValid"
@@ -399,54 +311,20 @@
           </div>
         </div>
 
-        <!-- Step 4: Cloud Sync Settings -->
-        <div class="step-container" :class="{ 'is-active': step === 4, 'is-hidden': step !== 4 }">
-          <h2>4. Teacher Cloud Sync (Optional)</h2>
+        <!-- Step 3: Smart Textbook Search (Offline AI) -->
+        <div v-else-if="step === 3" class="step-container">
+          <h2>3. Smart Textbook Search</h2>
           <p class="description">
-            If your teacher sends assigned books and tracks progress, enter the sync details below.
-          </p>
-
-          <div class="form-group">
-            <label for="cloud-url">Cloud Server URL</label>
-            <input
-              id="cloud-url"
-              v-model="cloudSyncURL"
-              type="url"
-              placeholder="e.g. https://school-tutor.cloud/api/sync"
-            />
-          </div>
-
-          <div class="form-group">
-            <label for="api-token">Authorization API Token</label>
-            <input
-              id="api-token"
-              v-model="apiToken"
-              type="password"
-              placeholder="Enter your auth token"
-            />
-          </div>
-
-          <div class="button-row">
-            <button class="secondary-button" @click="step = 3">Back</button>
-            <button class="action-button" @click="step = 5">Next Step</button>
-          </div>
-        </div>
-
-        <!-- Step 5: RAG Settings -->
-        <div class="step-container" :class="{ 'is-active': step === 5, 'is-hidden': step !== 5 }">
-          <h2>5. Local AI Retrieval</h2>
-          <p class="description">
-            Enable smart, context-aware helper tools. This sets up a local search and query system to
-            ask questions about your textbooks completely offline.
+            Enable offline textbook search so the AI can answer questions with exact page citations.
           </p>
 
           <div class="rag-options">
             <label class="rag-option-card" :class="{ active: wantRag }">
               <input v-model="wantRag" type="radio" :value="true" :disabled="isSettingUpRag" />
               <div class="option-info">
-                <strong>Yes, Enable Local AI Search (Recommended)</strong>
+                <strong>Yes, Enable Smart Textbook Search (Recommended)</strong>
                 <p>
-                  Download and configure the offline search system (~152 MB). Requires Windows x64.
+                  Download and configure offline search (~152 MB). Requires Windows x64.
                 </p>
               </div>
             </label>
@@ -454,8 +332,8 @@
             <label class="rag-option-card" :class="{ active: !wantRag }">
               <input v-model="wantRag" type="radio" :value="false" :disabled="isSettingUpRag" />
               <div class="option-info">
-                <strong>No, Skip Offline Search</strong>
-                <p>Local RAG gives you smarter, faster semantic search and keeps token usage to a minimum. Without it, Reader Q&A falls back to broader page context.</p>
+                <strong>Skip for Now</strong>
+                <p>You can enable Smart Textbook Search later in Settings.</p>
               </div>
             </label>
           </div>
@@ -476,8 +354,10 @@
             <div v-if="ragError" class="error-banner">{{ ragError }}</div>
           </div>
 
+          <div v-if="error" class="error-banner">{{ error }}</div>
+
           <div class="button-row">
-            <button class="secondary-button" :disabled="isSettingUpRag" @click="step = 4">
+            <button class="secondary-button" :disabled="isSettingUpRag || loading" @click="goToStep(2)">
               Back
             </button>
 
@@ -487,54 +367,11 @@
               :disabled="isSettingUpRag"
               @click="startRagSetup"
             >
-              {{ isSettingUpRag ? 'Setting Up...' : 'Initialize Local AI' }}
+              {{ isSettingUpRag ? 'Setting Up...' : 'Enable & Finish' }}
             </button>
 
-            <button v-else class="action-button" @click="step = 6">Next Step</button>
-          </div>
-        </div>
-
-        <!-- Step 6: Aesthetics -->
-        <div class="step-container" :class="{ 'is-active': step === 6, 'is-hidden': step !== 6 }">
-          <h2>6. Choose Workspace Aesthetic</h2>
-          <p class="description">
-            Select a visual theme. Changing themes alters the colors of your study desk in real-time.
-          </p>
-
-          <div class="theme-grid">
-            <button
-              type="button"
-              class="theme-card"
-              :class="{ active: selectedTheme === 'dark-gruvbox' }"
-              @click="selectTheme('dark-gruvbox')"
-            >
-              <div class="theme-preview dark-gruvbox">
-                <span class="preview-dot primary"></span>
-                <span class="preview-dot surface"></span>
-              </div>
-              <span class="theme-label">Gruvbox Dark</span>
-            </button>
-
-            <button
-              type="button"
-              class="theme-card"
-              :class="{ active: selectedTheme === 'light-classic' }"
-              @click="selectTheme('light-classic')"
-            >
-              <div class="theme-preview light-classic">
-                <span class="preview-dot primary"></span>
-                <span class="preview-dot surface"></span>
-              </div>
-              <span class="theme-label">Light Classic</span>
-            </button>
-          </div>
-
-          <div v-if="error" class="error-banner">{{ error }}</div>
-
-          <div class="button-row">
-            <button class="secondary-button" @click="step = 5">Back</button>
-            <button class="action-button" :disabled="loading" @click="completeOnboarding">
-              {{ loading ? 'Configuring...' : 'Initialize Workspace' }}
+            <button v-else class="action-button" :disabled="loading" @click="completeOnboarding">
+              {{ loading ? 'Configuring...' : 'Finish Setup' }}
             </button>
           </div>
         </div>
@@ -557,12 +394,8 @@ import {
   testLLMConnection as testLLMConnectionApi,
   openURLInBrowser,
 } from '../services/appApi'
-import {
-  getGoogleCalendarUrl,
-  getOutlookCalendarUrl,
-  downloadRoutineICS,
-} from '../services/calendarService'
 import { EventsOn, EventsOff } from '../../wailsjs/runtime/runtime'
+import { applyTheme } from '../utils/theme'
 
 const router = useRouter()
 const step = ref(1)
@@ -575,26 +408,17 @@ const isTestingHeavyLLM = ref(false)
 const heavyTestStatus = ref(null)
 const heavyTestStatusMsg = ref('')
 
+function goToStep(nextStep) {
+  error.value = ''
+  step.value = nextStep
+}
+
 async function openExternalLink(url) {
   try {
     await openURLInBrowser(url)
   } catch {
     window.open(url, '_blank', 'noopener,noreferrer')
   }
-}
-
-function addGoogleCalendar() {
-  const url = getGoogleCalendarUrl(studyStartTime.value || '17:00', studyEndTime.value || '18:00')
-  openExternalLink(url)
-}
-
-function addOutlookCalendar() {
-  const url = getOutlookCalendarUrl(studyStartTime.value || '17:00', studyEndTime.value || '18:00', 'Study Session')
-  openExternalLink(url)
-}
-
-function downloadCalendarICS() {
-  downloadRoutineICS(studyStartTime.value || '17:00', studyEndTime.value || '18:00')
 }
 
 const appInitials = computed(() => {
@@ -612,10 +436,9 @@ const appInitials = computed(() => {
 
 const profileName = ref('')
 const profileDeadline = ref('')
-const maxFlashcards = ref(30)
 const studyStartTime = ref('17:00')
 const studyEndTime = ref('18:00')
-const defaultRemedialStrategy = ref('FAST')
+const preferredLanguage = ref('english')
 
 const durationPresets = [
   { label: '30 min', minutes: 30 },
@@ -650,10 +473,6 @@ function applyDurationPreset(preset) {
   const endM = endMinutes % 60
   studyEndTime.value = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
 }
-const remindersEnabled = ref(true)
-const analyticsEnabled = ref(false)
-const cloudSyncURL = ref('')
-const apiToken = ref('')
 const selectedTheme = ref('dark-gruvbox')
 // Theme selection states (background handled automatically via css custom variables)
 const llmSaving = ref(false)
@@ -698,13 +517,6 @@ const isStep1Valid = computed(() => {
     studyStartTime.value !== '' &&
     studyEndTime.value !== '' &&
     studyStartTime.value !== studyEndTime.value
-  )
-})
-
-const isStep2Valid = computed(() => {
-  return (
-    maxFlashcards.value >= 5 &&
-    maxFlashcards.value <= 200
   )
 })
 
@@ -839,7 +651,7 @@ async function testHeavyLLMConnection() {
 }
 
 async function saveLLMAndContinue() {
-  if (presetLoading.value || error.value) return
+  if (presetLoading.value) return
   error.value = ''
   llmSaving.value = true
   try {
@@ -890,7 +702,7 @@ async function saveLLMAndContinue() {
         }
       }
     }
-    step.value = 4
+    step.value = 3
   } catch (err) {
     error.value = err.message || 'Failed to save AI provider settings.'
   } finally {
@@ -900,7 +712,7 @@ async function saveLLMAndContinue() {
 
 function selectTheme(theme) {
   selectedTheme.value = theme
-  document.documentElement.setAttribute('data-theme', theme)
+  applyTheme(theme)
 }
 
 function startRagSetup() {
@@ -930,7 +742,7 @@ function startRagSetup() {
       isSettingUpRag.value = false
       EventsOff('rag-setup-progress')
       setTimeout(() => {
-        step.value = 6
+        completeOnboarding()
       }, 1000)
     }
   })
@@ -969,21 +781,22 @@ async function completeOnboarding() {
 
     // 2. Set settings with this profile as active
     const settingsRes = await updateUserSettings({
-      max_flashcards_per_session: maxFlashcards.value,
+      max_flashcards_per_session: 30,
       study_start_time: studyStartTime.value,
       study_end_time: studyEndTime.value,
-      reminders_enabled: remindersEnabled.value,
+      reminders_enabled: true,
       active_profile_id: newProfile.id,
-      cloud_sync_url: cloudSyncURL.value.trim(),
-      cloud_api_token: apiToken.value.trim(),
+      cloud_sync_url: '',
+      cloud_api_token: '',
       theme: selectedTheme.value,
+      preferred_language: preferredLanguage.value,
       rag_enabled: wantRag.value && ragSetupCompleted.value,
       rag_notebook_chapter: true,
       rag_entire_notebook: true,
       rag_queue_study: true,
-      default_remedial_strategy: defaultRemedialStrategy.value,
+      default_remedial_strategy: 'FAST',
       classroom_code: '',
-      analytics_enabled: analyticsEnabled.value,
+      analytics_enabled: false,
       target_session_words: 3000,
     })
 
@@ -1107,23 +920,9 @@ h1 {
 }
 
 .step-container {
-  grid-area: 1 / 1;
   display: flex;
   flex-direction: column;
   gap: 12px; /* 8px grid */
-  transition: opacity 0.2s ease, visibility 0.2s ease;
-}
-
-.step-container.is-hidden {
-  opacity: 0;
-  pointer-events: none;
-  visibility: hidden;
-}
-
-.step-container.is-active {
-  opacity: 1;
-  pointer-events: auto;
-  visibility: visible;
 }
 
 h2 {
@@ -1141,31 +940,19 @@ h2 {
   margin: -6px 0 4px; /* 8px grid */
 }
 
-.form-group:focus-within label,
-.form-group:focus-within legend {
+.form-group:focus-within label {
   color: var(--primary); /* Spec focus shift */
 }
 
 /* Password wrapper styles removed in favor of native browser toggles */
 
-.form-group > label:not(.checkbox-container),
-legend {
+.form-group > label:not(.checkbox-container) {
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted-text);
   transition: color 0.2s ease;
-}
-
-.strategy-option label {
-  font-size: inherit;
-  font-weight: inherit;
-  text-transform: none;
-  letter-spacing: normal;
-  color: inherit;
-  display: block;
-  cursor: pointer;
 }
 
 input:not([type='checkbox']):not([type='radio']),
@@ -1226,28 +1013,13 @@ select:focus {
   text-transform: none !important;
 }
 
-.check-group {
-  margin-bottom: 12px;
-}
-
 .check-label,
-.check-label *,
-.check-label strong,
-.check-label .check-title {
+.check-label strong {
   display: block;
   font-size: 13px;
   font-weight: 600;
   color: var(--on-surface);
   letter-spacing: normal;
-  text-transform: none !important;
-}
-
-.check-label .hint,
-.check-label p {
-  margin: 3px 0 0;
-  font-size: 0.8rem;
-  opacity: 0.75;
-  line-height: 1.35;
   text-transform: none !important;
 }
 
@@ -1514,57 +1286,6 @@ select:focus {
   margin-bottom: 8px;
 }
 
-.strategy-options {
-  display: flex;
-  gap: 16px;
-  margin-top: 8px;
-}
-
-.strategy-option {
-  flex: 1;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background: var(--surface-container-low);
-  border: none;
-  color: var(--on-surface);
-}
-
-.strategy-option:hover {
-  background: var(--surface-container-lowest);
-  box-shadow: 0 8px 16px color-mix(in srgb, var(--on-surface) 6%, transparent);
-}
-
-.strategy-option.active {
-  background: var(--surface-container-lowest);
-  box-shadow: 0 0 0 2px var(--primary);
-}
-
-.strategy-option input[type='radio'] {
-  margin-top: 4px;
-  accent-color: var(--primary);
-  cursor: pointer;
-}
-
-.option-title {
-  display: block;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--on-surface);
-}
-
-.option-desc {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--muted-text);
-  margin-top: 4px;
-  line-height: 1.4;
-}
-
 .test-connection-section {
   margin: 12px 0 16px;
   display: flex;
@@ -1649,58 +1370,5 @@ select:focus {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.routine-card {
-  background: var(--surface-container-low);
-  border-radius: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--outline-variant);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.cal-sync-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--outline-variant) 60%, transparent);
-}
-
-.cal-sync-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted-text);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.cal-btn-group {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.onboarding-cal-btn {
-  padding: 4px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid var(--outline-variant);
-  background: var(--surface-container);
-  color: var(--on-surface);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.onboarding-cal-btn:hover {
-  background: var(--surface-container-highest);
-  border-color: var(--primary);
-  color: var(--primary);
 }
 </style>

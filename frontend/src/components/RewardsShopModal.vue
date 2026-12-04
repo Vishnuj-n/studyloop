@@ -86,6 +86,7 @@ import {
   getGamificationStore,
   unlockCosmeticItem,
 } from '../services/appApi'
+import { applyTheme } from '../utils/theme'
 
 defineProps({
   activeTheme: { type: String, default: 'dark-gruvbox' },
@@ -172,8 +173,7 @@ async function buyItem(item) {
 }
 
 function equipTheme(themeId) {
-  document.documentElement.setAttribute('data-theme', themeId)
-  localStorage.setItem('app-theme', themeId)
+  applyTheme(themeId)
   emit('theme-changed', themeId)
 }
 </script>

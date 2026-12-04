@@ -358,7 +358,6 @@
 }
 
 /* Shared Alert / Status Banners */
-.banner-error,
 .error-banner {
   padding: 10px 14px;
   border-radius: 8px;
@@ -372,7 +371,6 @@
   border: 1px solid var(--outline-variant);
 }
 
-.banner-success,
 .success-banner {
   padding: 10px 14px;
   border-radius: 8px;
@@ -481,24 +479,6 @@
 }
 
 /* Shared Step and Meta Chips */
-.step-chip {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted-text);
-  background: var(--surface-container-high);
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-
-.step-num-badge {
-  font-size: 11px;
-  font-weight: 800;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--primary) 20%, transparent);
-  color: var(--primary);
-}
-
 .chip-tag {
   display: inline-flex;
   align-items: center;

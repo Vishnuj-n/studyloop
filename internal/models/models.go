@@ -107,6 +107,7 @@ type CompletionResult struct {
 }
 
 type QuizTaskPayload struct {
+	Mode         string             `json:"mode,omitempty"`
 	Questions    []QuizTaskQuestion `json:"questions"`
 	PassingScore int                `json:"passing_score"`
 }

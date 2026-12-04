@@ -54,6 +54,7 @@ import { ref, onMounted } from 'vue'
 import BaseIcon from './BaseIcon.vue'
 import RewardsShopModal from './RewardsShopModal.vue'
 import { getGamificationState } from '../services/appApi'
+import { applyTheme } from '../utils/theme'
 
 const props = defineProps({
   settings: { type: Object, required: true },
@@ -110,7 +111,7 @@ function handleThemeClick(theme) {
     return
   }
   props.settings.theme = theme.id
-  document.documentElement.setAttribute('data-theme', theme.id)
+  applyTheme(theme.id)
 }
 
 function onThemeChanged(themeId) {

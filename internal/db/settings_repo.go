@@ -123,7 +123,7 @@ func (r *Repository) GetUserSettings() (*models.UserSettings, error) {
 		s.NotesModelTier = "fast"
 	}
 	s.QuizSynthesisMode = strings.ToLower(strings.TrimSpace(s.QuizSynthesisMode))
-	if s.QuizSynthesisMode != "viva" && s.QuizSynthesisMode != "off" && s.QuizSynthesisMode != "feynman" {
+	if s.QuizSynthesisMode != "viva" && s.QuizSynthesisMode != "off" && s.QuizSynthesisMode != "feynman" && s.QuizSynthesisMode != "feynman_only" {
 		s.QuizSynthesisMode = "feynman"
 	}
 	if s.StudySlotsJSON == "" {
@@ -415,6 +415,62 @@ func (r *Repository) GetStudyNotesSettings() (bool, string, bool, error) {
 		return false, "briefing", true, nil
 	}
 	return autoGenerate, detailLevel, showRecap, err
+}
+
+// GetEffectiveQuizSynthesisMode returns the notebook's quiz_synthesis_mode override if set,
+// otherwise falls back to the global user_settings.quiz_synthesis_mode.
+func (r *Repository) GetEffectiveQuizSynthesisMode(notebookID string) string {
+	if notebookID != "" {
+		var prefsJSON string
+		err := r.db.QueryRow(`SELECT COALESCE(preferences_json, '{}') FROM notebooks WHERE id = ?`, notebookID).Scan(&prefsJSON)
+		if err == nil && prefsJSON != "" && prefsJSON != "{}" {
+			var prefs map[string]string
+			if json.Unmarshal([]byte(prefsJSON), &prefs) == nil {
+				if mode := strings.ToLower(strings.TrimSpace(prefs["quiz_synthesis_mode"])); mode == "viva" || mode == "off" || mode == "feynman" || mode == "feynman_only" {
+					return mode
+				}
+			}
+		}
+	}
+	settings, err := r.GetUserSettings()
+	if err != nil || settings.QuizSynthesisMode == "" {
+		return "feynman"
+	}
+	return settings.QuizSynthesisMode
+}
+
+// SetNotebookQuizSynthesisMode sets or clears the per-notebook quiz_synthesis_mode override.
+func (r *Repository) SetNotebookQuizSynthesisMode(notebookID, mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	var prefsJSON string
+	_ = r.db.QueryRow(`SELECT COALESCE(preferences_json, '{}') FROM notebooks WHERE id = ?`, notebookID).Scan(&prefsJSON)
+	prefs := make(map[string]string)
+	if prefsJSON != "" {
+		_ = json.Unmarshal([]byte(prefsJSON), &prefs)
+	}
+	if mode == "" || mode == "inherit" {
+		delete(prefs, "quiz_synthesis_mode")
+	} else {
+		prefs["quiz_synthesis_mode"] = mode
+	}
+	encoded, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.Exec(`UPDATE notebooks SET preferences_json = ? WHERE id = ?`, string(encoded), notebookID)
+	return err
+}
+
+// HasRemainingTopicStudyTasks returns true if any PENDING or ACTIVE READING/QUIZ tasks remain for topicID.
+func (r *Repository) HasRemainingTopicStudyTasks(topicID string) (bool, error) {
+	var count int
+	err := r.db.QueryRow(`
+		SELECT COUNT(*) FROM study_queue
+		WHERE topic_id = ?
+		  AND status IN ('PENDING', 'ACTIVE')
+		  AND task_type IN ('READING', 'QUIZ')
+	`, topicID).Scan(&count)
+	return count > 0, err
 }
 
 // SetLastSyncedAt updates the last_synced_at timestamp after a successful cloud sync.

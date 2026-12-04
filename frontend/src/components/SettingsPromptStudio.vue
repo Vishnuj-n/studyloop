@@ -412,7 +412,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import BaseIcon from './BaseIcon.vue'
 import {
   getPromptStudioTemplates,
@@ -424,7 +424,7 @@ import {
   setPreferredLanguage
 } from '../services/appApi.js'
 
-defineProps({
+const props = defineProps({
   disabled: {
     type: Boolean,
     default: false
@@ -455,6 +455,15 @@ const editorText = ref('')
 const initialLoadedText = ref('')
 const selectedLanguage = ref('english')
 const savingLang = ref(false)
+
+watch(
+  () => props.settings?.preferred_language,
+  (newLang) => {
+    if (newLang && newLang !== selectedLanguage.value) {
+      selectedLanguage.value = newLang
+    }
+  }
+)
 const savingVariant = ref(false)
 const activatingVariant = ref(false)
 const deletingVariant = ref(false)

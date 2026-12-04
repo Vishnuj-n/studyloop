@@ -288,13 +288,23 @@ func (a *App) CompleteReading(taskID string, splitPage int) map[string]interface
 		return resp
 	}
 
-	quizPayload, err := a.studyService.GenerateQuizSync(task.TopicID, chunkIDs, chunkTextByID)
-	if err != nil {
-		return fail(err.Error())
-	}
-
-	if len(quizPayload.Questions) == 0 {
-		return failWithCode("quiz generation returned no questions; please retry from the reader", 422)
+	var quizPayload models.QuizTaskPayload
+	if a.repo.GetEffectiveQuizSynthesisMode(task.NotebookID) == "feynman_only" {
+		// ponytail: 0-latency voice-first Feynman check skips MCQ generation
+		quizPayload = models.QuizTaskPayload{
+			Mode:         "feynman_only",
+			Questions:    []models.QuizTaskQuestion{},
+			PassingScore: 70,
+		}
+	} else {
+		var genErr error
+		quizPayload, genErr = a.studyService.GenerateQuizSync(task.TopicID, chunkIDs, chunkTextByID)
+		if genErr != nil {
+			return fail(genErr.Error())
+		}
+		if len(quizPayload.Questions) == 0 {
+			return failWithCode("quiz generation returned no questions; please retry from the reader", 422)
+		}
 	}
 
 	baseCtx := a.ctx

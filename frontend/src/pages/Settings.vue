@@ -290,6 +290,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getAppEnv, getCloudConfig, triggerCloudSync, setActiveProfileID } from '../services/appApi'
+import { applyTheme } from '../utils/theme'
 
 import { useSettings } from '../composables/useSettings'
 import { useLLM } from '../composables/useLLM'
@@ -319,14 +320,14 @@ const categories = [
   {
     id: 'study',
     label: 'Study & Routine',
-    desc: 'Budgets, schedules, quiz rules',
-    keywords: ['study', 'budget', 'tokens', 'duration', 'quiz', 'rescue', 'remediation', 'reading', 'schedule', 'volume', 'review limits', 'pomodoro']
+    desc: 'Language, budgets, schedules, quiz rules',
+    keywords: ['study', 'budget', 'tokens', 'duration', 'quiz', 'rescue', 'remediation', 'reading', 'schedule', 'volume', 'review limits', 'pomodoro', 'language', 'multilingual', 'kannada', 'hindi', 'tamil', 'malayalam']
   },
   {
     id: 'ai',
     label: 'AI & Retrieval',
-    desc: 'LLM models, API keys, RAG',
-    keywords: ['ai', 'llm', 'retrieval', 'rag', 'onnx', 'vector', 'embeddings', 'api key', 'keys', 'fast', 'heavy', 'gemini', 'openai', 'groq', 'openrouter', 'ollama', 'provider', 'tutor', 'persona', 'socratic', 'limits']
+    desc: 'LLM models, API keys, textbook search',
+    keywords: ['ai', 'llm', 'retrieval', 'rag', 'search', 'textbook', 'onnx', 'vector', 'embeddings', 'api key', 'keys', 'fast', 'heavy', 'gemini', 'openai', 'groq', 'openrouter', 'ollama', 'provider', 'tutor', 'persona', 'socratic', 'limits', 'rate limit']
   },
   {
     id: 'prompts',
@@ -343,8 +344,8 @@ const categories = [
   {
     id: 'extensions',
     label: 'Extensions & Tools',
-    desc: 'Podcast voice, simplifier, AI tools',
-    keywords: ['extension', 'extensions', 'tools', 'podcast', 'voice', 'audio', 'simplifier', 'comprehension', 'tts', 'speech']
+    desc: 'Audio, text compressor, simplifier, video',
+    keywords: ['extension', 'extensions', 'tools', 'podcast', 'voice', 'audio', 'simplifier', 'comprehension', 'tts', 'speech', 'compressor', 'cost', 'llmlingua', 'youtube', 'video']
   },
   {
     id: 'system',
@@ -567,7 +568,7 @@ watch(
   () => settings.value.theme,
   (newTheme) => {
     if (!newTheme || loading.value) return
-    document.documentElement.setAttribute('data-theme', newTheme)
+    applyTheme(newTheme)
   }
 )
 
@@ -909,5 +910,78 @@ onUnmounted(() => {
     overflow: visible;
     padding: 20px 0;
   }
+}
+
+:deep(.title-with-tag) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:deep(.benefit-tag) {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--outline-variant);
+}
+
+:deep(.learning-tag) {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 25%, transparent);
+}
+
+:deep(.cost-tag) {
+  color: #10b981;
+  background: color-mix(in srgb, #10b981 10%, transparent);
+  border-color: color-mix(in srgb, #10b981 25%, transparent);
+}
+
+:deep(.preset-chips-row) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+:deep(.preset-chip) {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-container-low);
+  color: var(--on-surface);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+:deep(.preset-chip:hover:not(:disabled)) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+:deep(.preset-chip.active) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+
+:deep(.settings-details) {
+  margin-top: -4px;
+}
+
+:deep(.settings-details summary) {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-text);
+  list-style-position: inside;
+}
+
+:deep(.settings-details summary:hover) {
+  color: var(--primary);
 }
 </style>

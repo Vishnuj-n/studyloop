@@ -1384,15 +1384,17 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 
 	}
 
-	if len(payload.Questions) == 0 {
+	if len(payload.Questions) == 0 && payload.Mode != "feynman_only" {
 
 		return models.QuizResult{}, fmt.Errorf("quiz contains no questions")
 
 	}
 
-
-
 	scoreRes := calculateQuizScore(payload.Questions, answers, payload.PassingScore)
+	if payload.Mode == "feynman_only" {
+		scoreRes.score = 100
+		scoreRes.passed = true
+	}
 
 
 

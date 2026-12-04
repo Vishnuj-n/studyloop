@@ -165,6 +165,7 @@ import {
 import { useToast } from '../composables/useToast'
 import { playCorrectChime } from '../utils/audioJuice'
 import { triggerConfettiCelebration } from '../utils/confettiCelebration'
+import { applyTheme } from '../utils/theme'
 
 const { showNotice, showError } = useToast()
 
@@ -323,13 +324,11 @@ async function handleBuyStreakFreeze() {
 async function onThemeChanged(newTheme) {
   const prevTheme = activeTheme.value
   activeTheme.value = newTheme
-  localStorage.setItem('app-theme', newTheme)
-  document.documentElement.setAttribute('data-theme', newTheme)
+  applyTheme(newTheme)
 
   function rollback(errMsg) {
     activeTheme.value = prevTheme
-    localStorage.setItem('app-theme', prevTheme)
-    document.documentElement.setAttribute('data-theme', prevTheme)
+    applyTheme(prevTheme)
     themeError.value = errMsg || 'Failed to save theme setting.'
   }
 

@@ -56,6 +56,9 @@ var alterStatements = []struct {
 	{"user_settings", "extension_settings", "ALTER TABLE user_settings ADD COLUMN extension_settings TEXT DEFAULT '{}'"},
 	{"user_settings", "session_cache_json", "ALTER TABLE user_settings ADD COLUMN session_cache_json TEXT DEFAULT ''"},
 
+	// notebooks
+	{"notebooks", "preferences_json", "ALTER TABLE notebooks ADD COLUMN preferences_json TEXT NOT NULL DEFAULT '{}'"},
+
 	// study_profiles
 	{"study_profiles", "classroom_code", "ALTER TABLE study_profiles ADD COLUMN classroom_code TEXT DEFAULT ''"},
 	{"study_profiles", "student_username", "ALTER TABLE study_profiles ADD COLUMN student_username TEXT DEFAULT ''"},

@@ -202,6 +202,7 @@ func InitSchema(tx *sql.Tx) error {
 			profile_id TEXT,
 			study_status TEXT DEFAULT 'dormant',
 			extraction_engine TEXT DEFAULT 'standard',
+			preferences_json TEXT NOT NULL DEFAULT '{}',
 			FOREIGN KEY (topic_id) REFERENCES topics(id),
 			FOREIGN KEY (profile_id) REFERENCES study_profiles(id) ON DELETE SET NULL
 		)`,

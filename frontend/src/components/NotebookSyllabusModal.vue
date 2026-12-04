@@ -131,7 +131,9 @@
           :disabled="isCleaning"
           @click="$emit('ai-cleanup')"
         >
-          {{ isCleaning ? 'Cleaning up...' : 'AI Clean Up' }}
+          <template v-if="isCleaning">Processing...</template>
+          <template v-else-if="fallbackUsed">Auto-Detect Chapters</template>
+          <template v-else>Clean Bookmarks</template>
         </button>
         <button type="button" class="btn-secondary" :disabled="isCleaning" @click="close">
           Cancel

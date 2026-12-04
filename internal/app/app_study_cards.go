@@ -300,9 +300,13 @@ func checkAndInsertMilestoneExam(repo *db.Repository, task models.StudyQueueTask
 		return
 	}
 
-	// Chapter Completion Trigger: only trigger at end of chapter if >= 3 passed quizzes exist
-	_, topicEnd, err := repo.GetTopicPageBounds(task.TopicID)
-	if err != nil || topicEnd <= 0 || task.EndPage < topicEnd {
+	if repo.GetEffectiveQuizSynthesisMode(task.NotebookID) == "feynman_only" {
+		return
+	}
+
+	// Chapter Completion Trigger: only trigger when no PENDING/ACTIVE READING or QUIZ tasks remain for this topic
+	hasRemaining, err := repo.HasRemainingTopicStudyTasks(task.TopicID)
+	if err != nil || hasRemaining {
 		return
 	}
 
