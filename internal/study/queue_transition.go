@@ -223,29 +223,49 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 			return TransitionResult{}, fmt.Errorf("task %s is not ACTIVE (status=%s)", req.TaskID, task.Status)
 		}
 
-		chunks, err := s.repo.GetChunksForTopicPageRange(task.TopicID, task.StartPage, task.EndPage)
-		if err != nil {
-			return TransitionResult{}, fmt.Errorf("failed to load chunks for socratic task: %w", err)
-		}
+		effectiveMode := s.repo.GetEffectiveQuizSynthesisMode(task.NotebookID)
 
-		mode := ""
-		if userSettings, err := s.repo.GetUserSettings(); err == nil && userSettings != nil {
-			mode = userSettings.PromptCompressionMode
-		}
+		var quizPayloadMap map[string]interface{}
+		if effectiveMode == "feynman_only" {
+			quizPayloadMap = map[string]interface{}{
+				"source":        "socratic_rescue_requiz",
+				"topic_id":      task.TopicID,
+				"mode":          "feynman_only",
+				"questions":     []models.QuizTaskQuestion{},
+				"passing_score": 70,
+			}
+		} else {
+			chunks, err := s.repo.GetChunksForTopicPageRange(task.TopicID, task.StartPage, task.EndPage)
+			if err != nil {
+				return TransitionResult{}, fmt.Errorf("failed to load chunks for socratic task: %w", err)
+			}
 
-		chunkIDs := make([]string, 0, len(chunks))
-		chunkTextByID := make(map[string]string, len(chunks))
-		for _, chunk := range chunks {
-			chunkIDs = append(chunkIDs, chunk.ID)
-			chunkTextByID[chunk.ID] = SelectChunkText(chunk, mode)
-		}
+			mode := ""
+			if userSettings, err := s.repo.GetUserSettings(); err == nil && userSettings != nil {
+				mode = userSettings.PromptCompressionMode
+			}
 
-		generatedQuiz, err := s.GenerateQuizSync(task.TopicID, chunkIDs, chunkTextByID)
-		if err != nil {
-			return TransitionResult{}, fmt.Errorf("failed to generate quiz: %w", err)
-		}
-		if len(generatedQuiz.Questions) == 0 {
-			return TransitionResult{}, fmt.Errorf("quiz generation returned no questions")
+			chunkIDs := make([]string, 0, len(chunks))
+			chunkTextByID := make(map[string]string, len(chunks))
+			for _, chunk := range chunks {
+				chunkIDs = append(chunkIDs, chunk.ID)
+				chunkTextByID[chunk.ID] = SelectChunkText(chunk, mode)
+			}
+
+			generatedQuiz, err := s.GenerateQuizSync(task.TopicID, chunkIDs, chunkTextByID)
+			if err != nil {
+				return TransitionResult{}, fmt.Errorf("failed to generate quiz: %w", err)
+			}
+			if len(generatedQuiz.Questions) == 0 {
+				return TransitionResult{}, fmt.Errorf("quiz generation returned no questions")
+			}
+
+			quizPayloadMap = map[string]interface{}{
+				"source":        "socratic_rescue_requiz",
+				"topic_id":      task.TopicID,
+				"questions":     generatedQuiz.Questions,
+				"passing_score": generatedQuiz.PassingScore,
+			}
 		}
 
 		tx, err := s.repo.Begin()
@@ -255,12 +275,7 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		defer func() { _ = tx.Rollback() }()
 
 		quizTaskID := uuid.NewString()
-		quizPayload, err := json.Marshal(map[string]interface{}{
-			"source":        "socratic_rescue_requiz",
-			"topic_id":      task.TopicID,
-			"questions":     generatedQuiz.Questions,
-			"passing_score": generatedQuiz.PassingScore,
-		})
+		quizPayload, err := json.Marshal(quizPayloadMap)
 		if err != nil {
 			return TransitionResult{}, fmt.Errorf("failed to marshal quiz payload: %w", err)
 		}

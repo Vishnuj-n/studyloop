@@ -1423,21 +1423,20 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 	var reflectionFeedbackJSON string
 
 	if strings.TrimSpace(reflectionText) != "" {
-
 		fb, fbErr := s.EvaluateFeynmanReflection(task.NotebookID, task.StartPage, task.EndPage, reflectionText)
-
 		if fbErr == nil && fb != nil {
-
 			reflectionFeedback = fb
-
 			if fbBytes, mErr := json.Marshal(fb); mErr == nil {
-
 				reflectionFeedbackJSON = string(fbBytes)
-
 			}
-
 		}
+	}
 
+	if payload.Mode == "feynman_only" && reflectionFeedback != nil {
+		if strings.EqualFold(strings.TrimSpace(reflectionFeedback.Calibration), "Misaligned / Needs Review") {
+			scoreRes.score = 0
+			scoreRes.passed = false
+		}
 	}
 
 

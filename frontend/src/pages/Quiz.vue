@@ -1,7 +1,13 @@
 <template>
   <StudyPageLayout
     eyebrow="Assessment"
-    :title="taskMeta?.task_type === 'MILESTONE_EXAM' ? 'Milestone Exam' : 'Quiz'"
+    :title="
+      taskMeta?.task_type === 'MILESTONE_EXAM'
+        ? 'Milestone Exam'
+        : quizMode === 'feynman_only'
+          ? 'Teach-Back Check'
+          : 'Quiz'
+    "
     :subtitle="
       taskMeta
         ? taskMeta.task_type === 'MILESTONE_EXAM'
@@ -42,6 +48,13 @@
         @click="generateManualQuiz"
       >
         Retry
+      </button>
+      <button
+        v-else-if="taskID"
+        class="primary-btn"
+        @click="router.push('/dashboard')"
+      >
+        Return to Dashboard
       </button>
     </article>
 
@@ -92,7 +105,7 @@
       <div class="result-panel__badge" :class="result.passed ? 'badge--pass' : 'badge--fail'">
         {{ result.passed ? 'Passed' : 'Needs Reread' }}
       </div>
-      <p class="result-panel__score">
+      <p v-if="quizMode !== 'feynman_only'" class="result-panel__score">
         <span class="score-value">{{ result.score }}%</span>
         <span class="score-threshold">threshold {{ result.passing_score }}%</span>
       </p>
@@ -256,7 +269,7 @@
       </section>
 
       <!-- Viva Examiner Challenge Hero Banner on Pass -->
-      <section v-if="result.passed && synthesisMode === 'viva'" class="viva-challenge-card">
+      <section v-if="result.passed && synthesisMode === 'viva' && quizMode !== 'feynman_only'" class="viva-challenge-card">
         <div class="viva-challenge-card__content">
           <div class="viva-challenge-card__badge">
             <span style="display: inline-flex; align-items: center; gap: 4px;">
@@ -327,7 +340,7 @@
         </button>
       </div>
 
-      <div class="result-panel__analysis-action">
+      <div v-if="quizMode !== 'feynman_only' && questions.length > 0" class="result-panel__analysis-action">
         <button
           type="button"
           class="analysis-link-btn"
@@ -419,40 +432,22 @@
       </article>
 
       <!-- Feynman Reflection / Understanding Check Card -->
-      <article v-if="synthesisMode === 'feynman' || quizMode === 'feynman_only'" class="question-card feynman-reflection-card">
-        <div class="feynman-header">
-          <span class="feynman-badge">
-            <BaseIcon name="sparkles" size="14" />
-            <span>{{ quizMode === 'feynman_only' ? 'Understanding Check' : 'Self-Explanation &bull; Optional' }}</span>
-          </span>
-          <span class="feynman-hint">Explain in your own words to check your mental model</span>
-          <button
-            v-if="quizMode === 'feynman_only'"
-            type="button"
-            class="secondary-btn"
-            style="margin-left: auto; padding: 2px 8px; font-size: 12px;"
-            @click="feynmanPromptIndex = (feynmanPromptIndex + 1) % feynmanPrompts.length"
-          >
-            Switch prompt
-          </button>
-        </div>
-        <p class="question-prompt feynman-prompt">
-          {{ quizMode === 'feynman_only' ? currentFeynmanPrompt : 'What was the core insight or mechanism of this section? (2–4 sentences)' }}
-        </p>
-        <div class="reflection-input-shell">
-          <textarea
-            v-model="feynmanReflection"
-            class="feynman-textarea"
-            placeholder="In my own words, the key idea here is..."
-            :rows="quizMode === 'feynman_only' ? 6 : 3"
-            :disabled="submitting"
-            @input="saveFeynmanDraft"
-          ></textarea>
-        </div>
-      </article>
+      <FeynmanTeachBack
+        v-if="synthesisMode === 'feynman' || quizMode === 'feynman_only'"
+        v-model="feynmanReflection"
+        :mode="quizMode === 'feynman_only' ? 'feynman_only' : 'feynman'"
+        :task-id="taskID"
+        :disabled="submitting"
+      />
 
       <div class="form-footer">
-        <p v-if="!allAnswered" class="footer-hint">Answer all questions to submit.</p>
+        <p v-if="!allAnswered" class="footer-hint">
+          {{
+            quizMode === 'feynman_only'
+              ? 'Explain the section in your own words to submit.'
+              : 'Answer all questions to submit.'
+          }}
+        </p>
         <button
           id="quiz-submit-btn"
           class="primary-btn"
@@ -620,6 +615,7 @@ import {
 } from '../services/appApi'
 import StudyPageLayout from '../components/StudyPageLayout.vue'
 import MilestoneNoteReviewModal from '../components/MilestoneNoteReviewModal.vue'
+import FeynmanTeachBack from '../components/FeynmanTeachBack.vue'
 import { cleanTopicTitle } from '../composables/useReaderBase'
 import { playCorrectChime, playIncorrectThud } from '../utils/audioJuice'
 
@@ -640,19 +636,6 @@ const generatingFlashcards = ref(false)
 const feynmanReflection = ref('')
 const synthesisMode = ref('feynman')
 const quizMode = ref('')
-const feynmanPromptIndex = ref(0)
-const feynmanPrompts = [
-  'Explain the core mechanism or argument of this section as if teaching a peer.',
-  'What problem does this section solve, and how does the solution work step by step?',
-  'Summarize the most important concepts here and how they connect to each other.',
-  'What would break or fail if the main idea in this section were missing or wrong?'
-]
-const currentFeynmanPrompt = computed(() => feynmanPrompts[feynmanPromptIndex.value % feynmanPrompts.length])
-function saveFeynmanDraft() {
-  if (taskID.value) {
-    localStorage.setItem(`feynman_draft_${taskID.value}`, feynmanReflection.value)
-  }
-}
 
 function getCalibrationClass(calibration) {
   const c = String(calibration || '').toLowerCase()
@@ -778,6 +761,10 @@ async function loadQuizTask() {
   error.value = ''
   try {
     const activate = await activateTask(taskID.value)
+    if (activate?.error === 'ErrTaskCompleted') {
+      error.value = 'This assessment is already finished — return to Dashboard.'
+      return
+    }
     if (activate?.error && activate.error !== 'ErrTaskNotPending') {
       error.value = activate.error
       return
@@ -794,6 +781,10 @@ async function loadQuizTask() {
       error.value = 'Task is not a quiz or milestone exam task.'
       return
     }
+    if (task.status === 'COMPLETED' || task.status === 'FAILED') {
+      error.value = 'This assessment is already finished — return to Dashboard.'
+      return
+    }
 
     taskMeta.value = task
     let payload = null
@@ -807,9 +798,7 @@ async function loadQuizTask() {
     }
 
     quizMode.value = payload?.mode || ''
-    if (quizMode.value === 'feynman_only' && taskID.value) {
-      feynmanReflection.value = localStorage.getItem(`feynman_draft_${taskID.value}`) || ''
-    }
+    feynmanReflection.value = ''
     questions.value = Array.isArray(payload?.questions) ? payload.questions : []
     if (task.task_type === 'MILESTONE_EXAM') {
       isMilestoneExam.value = true
@@ -971,6 +960,9 @@ async function submitQuiz() {
       return
     }
     submitted.value = true
+    if (taskID.value) {
+      localStorage.removeItem(`feynman_draft_${taskID.value}`)
+    }
     scrollToTop()
 
     if (result.value?.passed) {
@@ -2158,22 +2150,7 @@ async function confirmRestartReading() {
   filter: brightness(1.1);
 }
 
-/* Feynman Reflection Styles - Blends seamlessly into normal cards */
-.feynman-reflection-card {
-  border: none;
-  background: var(--surface-container-lowest);
-  box-shadow: none;
-}
-
-.feynman-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 2px;
-}
-
+/* Feynman Feedback Card */
 .feynman-badge {
   display: inline-flex;
   align-items: center;
@@ -2185,44 +2162,6 @@ async function confirmRestartReading() {
   color: var(--muted-text);
 }
 
-.feynman-hint {
-  font-size: 12px;
-  color: var(--muted-text);
-}
-
-.feynman-prompt {
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--on-surface);
-  line-height: 1.5;
-}
-
-.reflection-input-shell {
-  margin-top: 6px;
-}
-
-.feynman-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid transparent; /* design-lint-ignore */
-  background: var(--surface-container-low);
-  color: var(--on-surface);
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.5;
-  resize: vertical;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.feynman-textarea:focus {
-  outline: none;
-  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
-  background: color-mix(in srgb, var(--primary) 3%, var(--surface-container-low));
-}
-
-/* Feynman Feedback Card */
 .feynman-feedback-card {
   margin: 20px 0;
   padding: 18px 20px;
