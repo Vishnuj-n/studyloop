@@ -217,3 +217,101 @@ func TestTransitionTask_CompleteSocraticRescueFeynmanOnly(t *testing.T) {
 		t.Errorf("expected empty questions slice, got %#v", payloadMap["questions"])
 	}
 }
+
+func TestPassedQuizPersistsPendingFlashcardGenerateTask(t *testing.T) {
+	cases := []struct {
+		name      string
+		payload   string
+		answers   []models.QuizAnswer
+		reflect   string
+	}{
+		{
+			name:    "feynman_only",
+			payload: `{"mode":"feynman_only","questions":[],"passing_score":70}`,
+			reflect: "Machine learning learns rules from data using remember-formulate-predict.",
+		},
+		{
+			name:    "standard_mcq",
+			payload: `{"mode":"off","questions":[{"id":"q1","prompt":"P1","options":["A","B"],"correct_answer":"A"}],"passing_score":70}`,
+			answers: []models.QuizAnswer{{QuestionID: "q1", Selected: "A"}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			llm := &dummyLLM{
+				model:  "test-fast",
+				answer: `{"strengths":["Clear"],"gaps":[],"calibration":"Solid Understanding","summary":"Good"}`,
+			}
+			repo, svc := setupFeynmanOnlyTestEnv(t, llm)
+
+			nbID := "nb-persist-" + tc.name
+			topicID := "topic-persist-" + tc.name
+			taskID := "task-quiz-" + tc.name
+			if err := repo.EnsureTopic(topicID, "Persist Topic"); err != nil {
+				t.Fatalf("EnsureTopic failed: %v", err)
+			}
+			if err := repo.CreateNotebook(nbID, "Persist NB", "/tmp/persist.pdf", "pdf", topicID, "", 20, ""); err != nil {
+				t.Fatalf("CreateNotebook failed: %v", err)
+			}
+			if err := repo.InsertStudyTask(models.StudyQueueTask{
+				ID:          taskID,
+				NotebookID:  nbID,
+				TopicID:     topicID,
+				TaskType:    models.StudyTaskTypeQuiz,
+				Status:      models.StudyTaskStatusActive,
+				Priority:    0,
+				PayloadJSON: tc.payload,
+				StartPage:   31,
+				EndPage:     35,
+			}); err != nil {
+				t.Fatalf("InsertStudyTask failed: %v", err)
+			}
+
+			res, err := svc.SubmitQuizAttemptWithReflection(taskID, tc.answers, tc.reflect)
+			if err != nil {
+				t.Fatalf("SubmitQuizAttemptWithReflection failed: %v", err)
+			}
+			if !res.Passed || !res.FlashcardsPending {
+				t.Fatalf("expected passed=true and flashcards_pending=true, got %+v", res)
+			}
+
+			pendingCount, err := repo.CountTasksByTopicTypeAndStatus(topicID, string(models.StudyTaskTypeFlashcardGenerate), string(models.StudyTaskStatusPending))
+			if err != nil {
+				t.Fatalf("CountTasksByTopicTypeAndStatus failed: %v", err)
+			}
+			if pendingCount != 1 {
+				t.Fatalf("expected 1 PENDING FLASHCARD_GENERATE task in DB, got %d", pendingCount)
+			}
+
+			var startP, endP int
+			if err := repo.QueryRowForTest(
+				"SELECT start_page, end_page FROM study_queue WHERE topic_id = ? AND task_type = 'FLASHCARD_GENERATE' AND status = 'PENDING'",
+				topicID,
+			).Scan(&startP, &endP); err != nil {
+				t.Fatalf("failed to query FLASHCARD_GENERATE bounds: %v", err)
+			}
+			if startP != 31 || endP != 35 {
+				t.Errorf("expected page bounds 31-35, got %d-%d", startP, endP)
+			}
+
+			if _, err := svc.TransitionTask(context.Background(), TransitionRequest{
+				TaskID:     taskID,
+				Event:      EventCompleteFlashcards,
+				TopicID:    topicID,
+				NotebookID: nbID,
+				CardCount:  4,
+			}); err != nil {
+				t.Fatalf("EventCompleteFlashcards failed: %v", err)
+			}
+
+			remainingPending, err := repo.CountTasksByTopicTypeAndStatus(topicID, string(models.StudyTaskTypeFlashcardGenerate), string(models.StudyTaskStatusPending))
+			if err != nil {
+				t.Fatalf("CountTasksByTopicTypeAndStatus failed: %v", err)
+			}
+			if remainingPending != 0 {
+				t.Errorf("expected 0 PENDING FLASHCARD_GENERATE tasks after completion, got %d", remainingPending)
+			}
+		})
+	}
+}

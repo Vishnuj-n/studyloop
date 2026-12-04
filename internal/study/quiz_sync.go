@@ -1030,6 +1030,32 @@ func (s *StudyService) planRemediation(
 
 			}
 
+			if task.NotebookID != "" {
+
+				outcome.followUps = append(outcome.followUps, models.StudyQueueTask{
+
+					ID:         uuid.NewString(),
+
+					NotebookID: task.NotebookID,
+
+					TopicID:    task.TopicID,
+
+					TaskType:   models.StudyTaskTypeFlashcardGenerate,
+
+					Status:     models.StudyTaskStatusPending,
+
+					Priority:   0,
+
+					Title:      task.Title,
+
+					StartPage:  task.StartPage,
+
+					EndPage:    task.EndPage,
+
+				})
+
+			}
+
 		}
 
 		return outcome, nil

@@ -563,21 +563,7 @@ func (a *App) RetryFlashcardGeneration(taskID string) map[string]interface{} {
 
 	utils.Warnf("[FLASHCARD_PIPELINE] retry_flashcard_generation_started taskID=%s topicID=%s notebookID=%s", taskID, topicID, task.NotebookID)
 
-	var cardCount int
-	var existingCardsExist bool
-
-	if topicID != "" {
-		count, countErr := repo.CountFlashcardsForTopic(topicID)
-		if countErr == nil && count > 0 {
-			utils.Infof("[FLASHCARD_PIPELINE] retry_flashcard_generation_skipped reason=cards_already_exist taskID=%s topicID=%s cardCount=%d", taskID, topicID, count)
-			cardCount = count
-			existingCardsExist = true
-		}
-	}
-
-	if !existingCardsExist {
-		cardCount, err = a.studyService.GenerateFlashcardsAfterQuiz(task.NotebookID, topicID, startPage, endPage)
-	}
+	cardCount, err := a.studyService.GenerateFlashcardsAfterQuiz(task.NotebookID, topicID, startPage, endPage)
 
 	if err != nil {
 		utils.Warnf("[FLASHCARD_PIPELINE] retry_flashcard_generation_failed taskID=%s reason=%v", taskID, err)
@@ -590,14 +576,16 @@ func (a *App) RetryFlashcardGeneration(taskID string) map[string]interface{} {
 	}
 
 	if _, completeErr := a.studyService.TransitionTask(context.Background(), studypkg.TransitionRequest{
-		TaskID:    taskID,
-		Event:     studypkg.EventCompleteFlashcards,
-		TopicID:   topicID,
-		CardCount: cardCount,
+		TaskID:     taskID,
+		Event:      studypkg.EventCompleteFlashcards,
+		TopicID:    topicID,
+		NotebookID: task.NotebookID,
+		CardCount:  cardCount,
 	}); completeErr != nil {
 		utils.Warnf("[FLASHCARD_PIPELINE] retry_flashcard_completion_failed taskID=%s reason=%v", taskID, completeErr)
 		return map[string]interface{}{"error": "failed to complete flashcard task: " + completeErr.Error()}
 	}
+	checkAndInsertMilestoneExam(repo, task)
 	utils.Infof("[FLASHCARD_PIPELINE] retry_flashcard_generation_completed taskID=%s topicID=%s cardsScheduled=%d", taskID, topicID, cardCount)
 
 	return map[string]interface{}{
