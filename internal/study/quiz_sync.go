@@ -1082,7 +1082,7 @@ func (s *StudyService) planRemediation(
 
 
 
-		if err := s.repo.MarkTopicExternalHelpRequiredTx(tx, task.TopicID); err != nil {
+		if err := s.repo.MarkTopicExternalHelpRequiredForRangeTx(tx, task.TopicID, task.EndPage); err != nil {
 
 			return outcome, fmt.Errorf("failed to mark topic as requiring external help: %w", err)
 

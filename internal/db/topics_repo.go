@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -656,6 +657,33 @@ func (r *Repository) MarkTopicExternalHelpRequiredTx(tx *sql.Tx, topicID string)
 		return fmt.Errorf("topic %s not found", topicID)
 	}
 	return nil
+}
+
+// MarkTopicExternalHelpRequiredForRangeTx flags external_help_required = 1 on a topic
+// after a terminal rescue re-quiz failure. It only marks the topic 'completed' when the
+// failed quiz reaches (or exceeds) the topic's end_page, or when the topic has no page
+// bounds (end_page <= 0), so remaining unread pages in the same chapter are never skipped.
+func (r *Repository) MarkTopicExternalHelpRequiredForRangeTx(tx *sql.Tx, topicID string, taskEndPage int) error {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return fmt.Errorf("topic id is required")
+	}
+	var topicEndPage int
+	if err := tx.QueryRow(`SELECT COALESCE(end_page, 0) FROM topics WHERE id = ?`, topicID).Scan(&topicEndPage); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("topic %s not found", topicID)
+		}
+		return err
+	}
+	if topicEndPage <= 0 || taskEndPage >= topicEndPage {
+		return r.MarkTopicExternalHelpRequiredTx(tx, topicID)
+	}
+	_, err := tx.Exec(`
+		UPDATE topics
+		SET external_help_required = 1, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`, topicID)
+	return err
 }
 
 // MarkTopicCompletedTx marks a topic's status as 'completed' within a transaction.

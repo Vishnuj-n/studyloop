@@ -399,16 +399,16 @@ func (r *Repository) GetNotebooks(topicID, profileID string) ([]models.Notebook,
 		), 0) AS flashcard_count,
 		COALESCE((
 			SELECT CASE
-				WHEN notebooks.page_count > 0 THEN
+				WHEN SUM(CASE WHEN t.end_page > 0 THEN (t.end_page - COALESCE(NULLIF(t.start_page, 0), 1) + 1) ELSE 0 END) > 0 THEN
 					MIN(100, CAST(ROUND(
 						COALESCE(
 							SUM(
 								CASE 
-									WHEN COALESCE(t.current_page_cursor, 0) >= t.end_page AND t.end_page > 0 THEN (t.end_page - COALESCE(t.start_page, 1) + 1)
-									WHEN COALESCE(t.current_page_cursor, 0) > COALESCE(t.start_page, 1) THEN (t.current_page_cursor - COALESCE(t.start_page, 1))
+									WHEN COALESCE(t.current_page_cursor, 0) >= t.end_page AND t.end_page > 0 THEN (t.end_page - COALESCE(NULLIF(t.start_page, 0), 1) + 1)
+									WHEN COALESCE(t.current_page_cursor, 0) > COALESCE(NULLIF(t.start_page, 0), 1) THEN (t.current_page_cursor - COALESCE(NULLIF(t.start_page, 0), 1))
 									ELSE 0
 								END
-							) * 100.0 / notebooks.page_count,
+							) * 100.0 / SUM(CASE WHEN t.end_page > 0 THEN (t.end_page - COALESCE(NULLIF(t.start_page, 0), 1) + 1) ELSE 0 END),
 							0.0
 						)
 					) AS INTEGER))

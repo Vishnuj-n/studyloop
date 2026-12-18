@@ -1218,6 +1218,105 @@ func TestMarkTopicExternalHelpRequiredTx(t *testing.T) {
 	}
 }
 
+func TestMarkTopicExternalHelpRequiredForRangeTx(t *testing.T) {
+	initDBForTest(t, false, 0)
+
+	topicID := "topic-ext-help-mid-ch"
+	if err := testRepo.EnsureTopicWithStatus(topicID, "Chapter 9", "reading"); err != nil {
+		t.Fatalf("EnsureTopicWithStatus failed: %v", err)
+	}
+	if err := testRepo.UpdateTopicPageBounds(topicID, 343, 410); err != nil {
+		t.Fatalf("UpdateTopicPageBounds failed: %v", err)
+	}
+
+	// Failing a mid-chapter quiz (ending at 357 < 410) must flag external help
+	// without marking the entire chapter completed.
+	tx, err := testRepo.db.Begin()
+	if err != nil {
+		t.Fatalf("db.Begin failed: %v", err)
+	}
+	if err := testRepo.MarkTopicExternalHelpRequiredForRangeTx(tx, topicID, 357); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("MarkTopicExternalHelpRequiredForRangeTx mid-chapter failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("tx.Commit failed: %v", err)
+	}
+
+	var extHelp int
+	var status string
+	if err := testRepo.db.QueryRow("SELECT COALESCE(external_help_required, 0), COALESCE(status, '') FROM topics WHERE id = ?", topicID).Scan(&extHelp, &status); err != nil {
+		t.Fatalf("query topic failed: %v", err)
+	}
+	if extHelp != 1 {
+		t.Fatalf("expected external_help_required=1, got %d", extHelp)
+	}
+	if status == "completed" {
+		t.Fatalf("expected mid-chapter topic status to remain non-completed, got %q", status)
+	}
+
+	// Failing a quiz at the end of the chapter (410 >= 410) marks it completed.
+	tx2, err := testRepo.db.Begin()
+	if err != nil {
+		t.Fatalf("db.Begin failed: %v", err)
+	}
+	if err := testRepo.MarkTopicExternalHelpRequiredForRangeTx(tx2, topicID, 410); err != nil {
+		_ = tx2.Rollback()
+		t.Fatalf("MarkTopicExternalHelpRequiredForRangeTx end-of-chapter failed: %v", err)
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatalf("tx2.Commit failed: %v", err)
+	}
+
+	if err := testRepo.db.QueryRow("SELECT COALESCE(status, '') FROM topics WHERE id = ?", topicID).Scan(&status); err != nil {
+		t.Fatalf("query topic status failed: %v", err)
+	}
+	if status != "completed" {
+		t.Fatalf("expected end-of-chapter topic status to be completed, got %q", status)
+	}
+}
+
+func TestNotebookCompletionPercentUsesSyllabusPages(t *testing.T) {
+	initDBForTest(t, false, 0)
+
+	topicID := "topic-ddia-syllabus"
+	nbID := "nb-ddia-syllabus"
+	if err := testRepo.EnsureTopicWithStatus(topicID, "All Chapters", "completed"); err != nil {
+		t.Fatalf("EnsureTopicWithStatus failed: %v", err)
+	}
+	// PDF has 613 pages, syllabus spans 25-574 (550 pages).
+	if err := testRepo.UpdateTopicPageBounds(topicID, 25, 574); err != nil {
+		t.Fatalf("UpdateTopicPageBounds failed: %v", err)
+	}
+	if _, err := testRepo.db.Exec(`UPDATE topics SET current_page_cursor = 574 WHERE id = ?`, topicID); err != nil {
+		t.Fatalf("update cursor failed: %v", err)
+	}
+	if err := testRepo.CreateNotebook(nbID, "DDIA", "/tmp/ddia.pdf", "pdf", topicID, "", 613, ""); err != nil {
+		t.Fatalf("CreateNotebook failed: %v", err)
+	}
+	if _, err := testRepo.db.Exec(`INSERT INTO notebook_topics (notebook_id, topic_id) VALUES (?, ?)`, nbID, topicID); err != nil {
+		t.Fatalf("link notebook_topics failed: %v", err)
+	}
+
+	notebooks, err := testRepo.GetNotebooks("", "")
+	if err != nil {
+		t.Fatalf("GetNotebooks failed: %v", err)
+	}
+	var got *models.Notebook
+	for i := range notebooks {
+		if notebooks[i].ID == nbID {
+			got = &notebooks[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("notebook %s not found", nbID)
+	}
+	if got.CompletionPercent != 100 {
+		t.Fatalf("expected CompletionPercent=100 for fully read syllabus (550/550), got %d", got.CompletionPercent)
+	}
+}
+
 func TestInitOnLegacyDatabaseAddsMissingColumns(t *testing.T) {
 	tempDB, err := os.CreateTemp("", "legacy_test_*.db")
 	if err != nil {
