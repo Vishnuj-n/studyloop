@@ -115,8 +115,10 @@ type shortAnswerPromptLLMResponse struct {
 }
 
 type shortAnswerScoreLLMResponse struct {
-	Score    int    `json:"score"`
-	Feedback string `json:"feedback"`
+	Score         *int   `json:"score"`
+	ProbeHint     string `json:"probe_hint,omitempty"`
+	ProbeQuestion string `json:"probe_question,omitempty"`
+	Feedback      string `json:"feedback"`
 }
 
 // ---------- Shared JSON Helpers ----------
@@ -373,8 +375,14 @@ func parseShortAnswerScoreLLMResponse(raw string) (*shortAnswerScoreLLMResponse,
 	if err != nil {
 		return nil, err
 	}
+	if out.Score == nil {
+		return nil, fmt.Errorf("missing score in LLM response")
+	}
+	if *out.Score < 1 || *out.Score > 10 {
+		return nil, fmt.Errorf("invalid score %d in LLM response: must be between 1 and 10", *out.Score)
+	}
 	if strings.TrimSpace(out.Feedback) == "" {
-		out.Feedback = "Review key topic concepts and tighten your explanation."
+		return nil, fmt.Errorf("empty feedback in LLM response")
 	}
 	return out, nil
 }

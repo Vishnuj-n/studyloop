@@ -1410,16 +1410,16 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 
 	}
 
-	if len(payload.Questions) == 0 && payload.Mode != "feynman_only" {
+	if len(payload.Questions) == 0 && payload.Mode != "examiner_only" {
 
 		return models.QuizResult{}, fmt.Errorf("quiz contains no questions")
 
 	}
 
 	scoreRes := calculateQuizScore(payload.Questions, answers, payload.PassingScore)
-	if payload.Mode == "feynman_only" {
-		scoreRes.score = 100
-		scoreRes.passed = true
+	if payload.Mode == "examiner_only" {
+		// Examiner-only tasks are graded strictly by Examiner (no default-pass 100 hack).
+		return models.QuizResult{}, fmt.Errorf("examiner_only tasks must be completed via Examiner")
 	}
 
 
@@ -1458,12 +1458,7 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 		}
 	}
 
-	if payload.Mode == "feynman_only" && reflectionFeedback != nil {
-		if strings.EqualFold(strings.TrimSpace(reflectionFeedback.Calibration), "Misaligned / Needs Review") {
-			scoreRes.score = 0
-			scoreRes.passed = false
-		}
-	}
+
 
 
 

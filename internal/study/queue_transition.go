@@ -63,7 +63,7 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 
 	switch req.Event {
 	case EventCompleteReading:
-		if req.QuizPayload == nil || (len(req.QuizPayload.Questions) == 0 && req.QuizPayload.Mode != "feynman_only") {
+		if req.QuizPayload == nil || (len(req.QuizPayload.Questions) == 0 && req.QuizPayload.Mode != "examiner_only") {
 			return TransitionResult{}, fmt.Errorf("quiz payload is required to complete reading")
 		}
 		quizTaskID, err := s.repo.CompleteReadingWithGeneratedQuiz(req.TaskID, *req.QuizPayload)
@@ -226,13 +226,17 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		effectiveMode := s.repo.GetEffectiveQuizSynthesisMode(task.NotebookID)
 
 		var quizPayloadMap map[string]interface{}
-		if effectiveMode == "feynman_only" {
+		if effectiveMode == "examiner_only" {
+			userSettings, sErr := s.repo.GetUserSettings()
+			if sErr != nil || userSettings == nil || userSettings.QuizPassingScore <= 0 {
+				return TransitionResult{}, fmt.Errorf("failed to load quiz_passing_score from user settings")
+			}
 			quizPayloadMap = map[string]interface{}{
 				"source":        "socratic_rescue_requiz",
 				"topic_id":      task.TopicID,
-				"mode":          "feynman_only",
+				"mode":          "examiner_only",
 				"questions":     []models.QuizTaskQuestion{},
-				"passing_score": 70,
+				"passing_score": userSettings.QuizPassingScore,
 			}
 		} else {
 			chunks, err := s.repo.GetChunksForTopicPageRange(task.TopicID, task.StartPage, task.EndPage)

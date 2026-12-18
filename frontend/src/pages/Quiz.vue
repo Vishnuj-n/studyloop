@@ -1,13 +1,7 @@
 <template>
   <StudyPageLayout
     eyebrow="Assessment"
-    :title="
-      taskMeta?.task_type === 'MILESTONE_EXAM'
-        ? 'Milestone Exam'
-        : quizMode === 'feynman_only'
-          ? 'Teach-Back Check'
-          : 'Quiz'
-    "
+    :title="taskMeta?.task_type === 'MILESTONE_EXAM' ? 'Milestone Exam' : 'Quiz'"
     :subtitle="
       taskMeta
         ? taskMeta.task_type === 'MILESTONE_EXAM'
@@ -105,7 +99,7 @@
       <div class="result-panel__badge" :class="result.passed ? 'badge--pass' : 'badge--fail'">
         {{ result.passed ? 'Passed' : 'Needs Reread' }}
       </div>
-      <p v-if="quizMode !== 'feynman_only'" class="result-panel__score">
+      <p class="result-panel__score">
         <span class="score-value">{{ result.score }}%</span>
         <span class="score-threshold">threshold {{ result.passing_score }}%</span>
       </p>
@@ -223,90 +217,6 @@
         </article>
       </section>
 
-      <!-- Feynman Reflection Feedback Card (when provided) -->
-      <section v-if="result.reflection_feedback" class="feynman-feedback-card">
-        <div class="feynman-feedback-header">
-          <div class="feynman-badge">
-            <BaseIcon name="sparkles" size="14" />
-            <span>Feynman Synthesis Feedback</span>
-          </div>
-          <span
-            class="feynman-calibration-badge"
-            :class="getCalibrationClass(result.reflection_feedback.calibration)"
-          >
-            {{ result.reflection_feedback.calibration || 'Reflected' }}
-          </span>
-        </div>
-
-        <div v-if="result.reflection_text" class="feynman-your-words">
-          <span class="feynman-words-label">Your Explanation:</span>
-          <p class="feynman-words-quote">&ldquo;{{ result.reflection_text }}&rdquo;</p>
-        </div>
-
-        <div v-if="result.reflection_feedback.strengths && result.reflection_feedback.strengths.length > 0" class="feynman-feedback-block block--strengths">
-          <h4 class="feedback-heading">
-            <BaseIcon name="check" size="14" />
-            <span>What You Got Right</span>
-          </h4>
-          <ul class="feedback-list">
-            <li v-for="(item, idx) in result.reflection_feedback.strengths" :key="idx">{{ item }}</li>
-          </ul>
-        </div>
-
-        <div v-if="result.reflection_feedback.gaps && result.reflection_feedback.gaps.length > 0" class="feynman-feedback-block block--gaps">
-          <h4 class="feedback-heading">
-            <BaseIcon name="alert-triangle" size="14" />
-            <span>Nuances / Gaps to Watch</span>
-          </h4>
-          <ul class="feedback-list">
-            <li v-for="(item, idx) in result.reflection_feedback.gaps" :key="idx">{{ item }}</li>
-          </ul>
-        </div>
-
-        <p v-if="result.reflection_feedback.summary" class="feynman-summary-text">
-          {{ result.reflection_feedback.summary }}
-        </p>
-      </section>
-
-      <!-- Viva Examiner Challenge Hero Banner on Pass -->
-      <section v-if="result.passed && synthesisMode === 'viva' && quizMode !== 'feynman_only'" class="viva-challenge-card">
-        <div class="viva-challenge-card__content">
-          <div class="viva-challenge-card__badge">
-            <span style="display: inline-flex; align-items: center; gap: 4px;">
-              <BaseIcon name="trophy" size="14" />
-              <span>EXAMINER VIVA CHALLENGE</span>
-            </span>
-            <span class="viva-challenge-card__tag" style="display: inline-flex; align-items: center; gap: 4px;">
-              <BaseIcon name="dice" size="13" />
-              <span>Gamble for Loot</span>
-            </span>
-          </div>
-          <h4 class="viva-challenge-card__title">Want to gamble for better loot?</h4>
-          <p class="viva-challenge-card__desc">
-            Explain the concept in your own words (Speak via STT or Type).
-          </p>
-          <div class="viva-challenge-card__perks">
-            <span style="display: inline-flex; align-items: center; gap: 4px;">
-              <BaseIcon name="sparkles" size="13" />
-              <span>Bonus XP</span>
-            </span>
-            <span class="perk-bullet">&bull;</span>
-            <span style="display: inline-flex; align-items: center; gap: 4px;">
-              <BaseIcon name="gift" size="13" />
-              <span>Boosted Rare-Chest Odds</span>
-            </span>
-          </div>
-        </div>
-        <button
-          class="viva-challenge-btn"
-          :disabled="generatingFlashcards"
-          @click="handleGoToExaminer"
-        >
-          <BaseIcon name="file-text" size="14" />
-          <span>TAKE THE VIVA CHALLENGE</span>
-        </button>
-      </section>
-
       <div class="result-panel__footer">
         <!-- Retry Sync Button -->
         <button
@@ -340,7 +250,7 @@
         </button>
       </div>
 
-      <div v-if="quizMode !== 'feynman_only' && questions.length > 0" class="result-panel__analysis-action">
+      <div v-if="questions.length > 0" class="result-panel__analysis-action">
         <button
           type="button"
           class="analysis-link-btn"
@@ -384,7 +294,7 @@
     </article>
 
     <!-- Empty state: no questions -->
-    <article v-else-if="questions.length === 0 && quizMode !== 'feynman_only' && !generating" class="state-panel">
+    <article v-else-if="questions.length === 0 && !generating" class="state-panel">
       <p class="state-text">No quiz questions found for this task.</p>
       <button
         v-if="isMilestoneExam"
@@ -431,23 +341,8 @@
         </div>
       </article>
 
-      <!-- Feynman Reflection / Understanding Check Card -->
-      <FeynmanTeachBack
-        v-if="synthesisMode === 'feynman' || quizMode === 'feynman_only'"
-        v-model="feynmanReflection"
-        :mode="quizMode === 'feynman_only' ? 'feynman_only' : 'feynman'"
-        :task-id="taskID"
-        :disabled="submitting"
-      />
-
       <div class="form-footer">
-        <p v-if="!allAnswered" class="footer-hint">
-          {{
-            quizMode === 'feynman_only'
-              ? 'Explain the section in your own words to submit.'
-              : 'Answer all questions to submit.'
-          }}
-        </p>
+        <p v-if="!allAnswered" class="footer-hint">Answer all questions to submit.</p>
         <button
           id="quiz-submit-btn"
           class="primary-btn"
@@ -615,7 +510,6 @@ import {
 } from '../services/appApi'
 import StudyPageLayout from '../components/StudyPageLayout.vue'
 import MilestoneNoteReviewModal from '../components/MilestoneNoteReviewModal.vue'
-import FeynmanTeachBack from '../components/FeynmanTeachBack.vue'
 import { cleanTopicTitle } from '../composables/useReaderBase'
 import { playCorrectChime, playIncorrectThud } from '../utils/audioJuice'
 
@@ -633,16 +527,7 @@ const analyticsEnabled = ref(false)
 const anonymousUserID = ref('')
 const result = ref(null)
 const generatingFlashcards = ref(false)
-const feynmanReflection = ref('')
-const synthesisMode = ref('feynman')
 const quizMode = ref('')
-
-function getCalibrationClass(calibration) {
-  const c = String(calibration || '').toLowerCase()
-  if (c.includes('solid')) return 'cal--solid'
-  if (c.includes('partially')) return 'cal--partial'
-  return 'cal--misaligned'
-}
 
 // Restart Reading Session modal state
 const showRestartReadingModal = ref(false)
@@ -677,9 +562,6 @@ const taskID = computed(() => {
 })
 
 const allAnswered = computed(() => {
-  if (quizMode.value === 'feynman_only') {
-    return feynmanReflection.value.trim().length > 0
-  }
   if (questions.value.length === 0) {
     return false
   }
@@ -690,8 +572,6 @@ const allAnswered = computed(() => {
 
 const submitButtonLabel = computed(() => {
   if (submitting.value) return 'Scoring…'
-  if (quizMode.value === 'feynman_only') return 'Submit Understanding Check'
-  if (feynmanReflection.value.trim()) return 'Submit Quiz with Reflection'
   return 'Submit Quiz'
 })
 
@@ -723,7 +603,6 @@ onMounted(async () => {
     const settings = await getUserSettings()
     analyticsEnabled.value = settings?.analytics_enabled ?? false
     anonymousUserID.value = settings?.anonymous_user_id ?? ''
-    synthesisMode.value = (settings?.quiz_synthesis_mode || 'feynman').toLowerCase()
   } catch (err) {
     console.error('Failed to load user settings in Quiz:', err)
   }
@@ -798,7 +677,19 @@ async function loadQuizTask() {
     }
 
     quizMode.value = payload?.mode || ''
-    feynmanReflection.value = ''
+    if (quizMode.value === 'examiner_only' || quizMode.value === 'feynman_only') {
+      router.replace({
+        path: '/examiner',
+        query: {
+          notebookID: task.notebook_id || '',
+          startPage: task.start_page || 1,
+          endPage: task.end_page || task.start_page || 1,
+          quizTaskId: task.id,
+          autoGenerate: 'true',
+        },
+      })
+      return
+    }
     questions.value = Array.isArray(payload?.questions) ? payload.questions : []
     if (task.task_type === 'MILESTONE_EXAM') {
       isMilestoneExam.value = true
@@ -948,7 +839,7 @@ async function submitQuiz() {
       question_id: q.id,
       selected: answers.value[q.id],
     }))
-    const response = await submitQuizAttempt(taskID.value, payload, feynmanReflection.value.trim())
+    const response = await submitQuizAttempt(taskID.value, payload, '')
     if (response?.error) {
       error.value = response.error
       return
@@ -960,9 +851,6 @@ async function submitQuiz() {
       return
     }
     submitted.value = true
-    if (taskID.value) {
-      localStorage.removeItem(`feynman_draft_${taskID.value}`)
-    }
     scrollToTop()
 
     if (result.value?.passed) {
@@ -1108,33 +996,6 @@ async function confirmCreateFlashcardsAndMove() {
   } finally {
     generatingFlashcards.value = false
   }
-}
-
-async function handleGoToExaminer() {
-  const nbID = taskMeta.value?.notebook_id || selectedNotebookID.value || ''
-  const startP = taskMeta.value?.start_page || startPage.value || 1
-  const endP = taskMeta.value?.end_page || endPage.value || startP
-
-  const quizTaskId = result.value?.task_id || taskID.value || ''
-  const hasPendingFlashcards = Boolean(result.value?.passed && result.value?.flashcards_pending)
-
-  const query = {
-    notebookID: nbID,
-    startPage: String(startP),
-    endPage: String(endP),
-    autoGenerate: 'true',
-  }
-  if (quizTaskId) {
-    query.quizTaskId = quizTaskId
-  }
-  if (hasPendingFlashcards) {
-    query.flashcardsPending = 'true'
-  }
-
-  router.push({
-    path: '/examiner',
-    query,
-  })
 }
 
 function handleGoToDetailedAnalysis() {
@@ -1814,101 +1675,6 @@ async function confirmRestartReading() {
   color: #e74c3c;
 }
 
-/* Voice Viva Challenge Hero Card */
-.viva-challenge-card {
-  width: 100%;
-  margin: 20px 0 8px;
-  padding: 20px 24px;
-  background: linear-gradient(135deg, rgba(243, 156, 18, 0.08) 0%, rgba(211, 84, 0, 0.12) 100%);
-  border: 1px solid var(--outline-variant);
-  border-radius: 16px;
-  box-shadow: 0 4px 16px rgba(243, 156, 18, 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  box-sizing: border-box;
-}
-
-.viva-challenge-card__content {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: left;
-}
-
-.viva-challenge-card__badge {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  color: #f39c12;
-}
-
-.viva-challenge-card__tag {
-  background: rgba(243, 156, 18, 0.2);
-  padding: 2px 10px;
-  border-radius: 20px;
-  font-size: 10px;
-}
-
-.viva-challenge-card__title {
-  margin: 2px 0 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--on-surface);
-}
-
-.viva-challenge-card__desc {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted-text);
-  line-height: 1.4;
-}
-
-.viva-challenge-card__perks {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: #f1c40f;
-  margin-top: 2px;
-}
-
-.viva-challenge-btn {
-  flex-shrink: 0;
-  padding: 12px 20px;
-  background: linear-gradient(135deg, #f39c12 0%, #d35400 100%);
-  color: #ffffff;
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.04em;
-  border: none;
-  border-radius: 10px;
-  cursor: pointer;
-  box-shadow: 0 3px 10px rgba(211, 84, 0, 0.3);
-  transition: all 0.16s ease;
-  white-space: nowrap;
-}
-
-.viva-challenge-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 5px 15px rgba(211, 84, 0, 0.45);
-}
-
-@media (max-width: 768px) {
-  .viva-challenge-card {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .viva-challenge-btn {
-    width: 100%;
-  }
-}
-
 .result-panel__analysis-action {
   display: flex;
   justify-content: center;
@@ -2148,154 +1914,5 @@ async function confirmRestartReading() {
 
 .skip-btn:hover:not(:disabled) {
   filter: brightness(1.1);
-}
-
-/* Feynman Feedback Card */
-.feynman-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted-text);
-}
-
-.feynman-feedback-card {
-  margin: 20px 0;
-  padding: 18px 20px;
-  border-radius: 12px;
-  background: var(--surface-container-high, var(--surface-container));
-  border: 1px solid var(--outline-variant);
-}
-
-.feynman-feedback-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-
-.feynman-calibration-badge {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.cal--solid {
-  background: rgba(34, 197, 94, 0.15);
-  color: #16a34a;
-  border: 1px solid rgba(34, 197, 94, 0.35); /* design-lint-ignore */
-}
-
-[data-theme^='dark'] .cal--solid {
-  color: #4ade80;
-}
-
-.cal--partial {
-  background: rgba(234, 179, 8, 0.15);
-  color: #b45309;
-  border: 1px solid rgba(234, 179, 8, 0.35); /* design-lint-ignore */
-}
-
-[data-theme^='dark'] .cal--partial {
-  color: #facc15;
-}
-
-.cal--misaligned {
-  background: rgba(239, 68, 68, 0.15);
-  color: #dc2626;
-  border: 1px solid rgba(239, 68, 68, 0.35); /* design-lint-ignore */
-}
-
-[data-theme^='dark'] .cal--misaligned {
-  color: var(--error, #ef4444);
-}
-
-.feynman-your-words {
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--surface-container-low, rgba(0, 0, 0, 0.04));
-  border: 1px solid var(--outline-variant);
-  border-left: 3px solid var(--primary);
-}
-
-.feynman-words-label {
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--on-surface-variant);
-  margin-bottom: 4px;
-}
-
-.feynman-words-quote {
-  font-size: 13.5px;
-  font-style: italic;
-  color: var(--on-surface);
-  margin: 0;
-  line-height: 1.5;
-}
-
-.feynman-feedback-block {
-  margin-bottom: 12px;
-  padding: 12px 14px;
-  border-radius: 8px;
-}
-
-.block--strengths {
-  background: rgba(34, 197, 94, 0.08);
-  border: 1px solid rgba(34, 197, 94, 0.25); /* design-lint-ignore */
-}
-
-.block--gaps {
-  background: rgba(234, 179, 8, 0.08);
-  border: 1px solid rgba(234, 179, 8, 0.25); /* design-lint-ignore */
-}
-
-.feedback-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  margin: 0 0 6px 0;
-}
-
-.block--strengths .feedback-heading {
-  color: #16a34a;
-}
-
-[data-theme^='dark'] .block--strengths .feedback-heading {
-  color: #4ade80;
-}
-
-.block--gaps .feedback-heading {
-  color: #b45309;
-}
-
-[data-theme^='dark'] .block--gaps .feedback-heading {
-  color: #facc15;
-}
-
-.feedback-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--on-surface);
-}
-
-.feynman-summary-text {
-  font-size: 13.5px;
-  color: var(--on-surface);
-  margin: 10px 0 0 0;
-  line-height: 1.5;
 }
 </style>

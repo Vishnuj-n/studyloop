@@ -8,7 +8,8 @@
       Choose what happens when you fail a quiz so you can recover gaps without getting stuck.
     </p>
 
-    <div class="form-group">
+    <fieldset class="form-group fieldset-reset">
+      <legend class="sr-only">Quiz Failure Rescue Strategy</legend>
       <div class="strategy-options">
         <label
           class="strategy-option"
@@ -17,6 +18,7 @@
           <input
             v-model="settings.default_remedial_strategy"
             type="radio"
+            name="default_remedial_strategy"
             value="CLASSIC"
             :disabled="disabled"
             style="cursor: pointer"
@@ -37,6 +39,7 @@
           <input
             v-model="settings.default_remedial_strategy"
             type="radio"
+            name="default_remedial_strategy"
             value="FAST"
             :disabled="disabled"
             style="cursor: pointer"
@@ -49,92 +52,58 @@
           </div>
         </label>
       </div>
-    </div>
+    </fieldset>
 
-    <div class="form-group" style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));">
-      <label style="display: block; margin-bottom: 8px;">End-of-Reading Recall Check</label>
+    <fieldset
+      class="form-group fieldset-reset fieldset-divider"
+    >
+      <legend class="fieldset-legend">End-of-Reading Recall Check</legend>
       <p class="hint" style="margin-top: -4px; margin-bottom: 12px;">
-        Choose if and how you summarize what you learned in your own words after reading.
+        Choose one recall check after each reading session.
       </p>
 
       <div class="strategy-options">
         <label
           class="strategy-option"
-          :class="{ active: settings.quiz_synthesis_mode === 'feynman' }"
+          :class="{ active: settings.quiz_synthesis_mode === 'quiz_only' }"
         >
           <input
             v-model="settings.quiz_synthesis_mode"
             type="radio"
-            value="feynman"
+            name="quiz_synthesis_mode"
+            value="quiz_only"
             :disabled="disabled"
             style="cursor: pointer"
           />
           <div class="option-content">
-            <span class="option-title">In-Quiz Reflection (Feynman)</span>
+            <span class="option-title">Quiz Only (MCQ)</span>
             <span class="option-desc">
-              Optional 2&ndash;4 sentence summary at the bottom of the quiz with instant AI feedback.
+              Standard multiple-choice quiz after reading. Fast, objective check of key facts and concepts.
             </span>
           </div>
         </label>
 
         <label
           class="strategy-option"
-          :class="{ active: settings.quiz_synthesis_mode === 'feynman_only' }"
+          :class="{ active: settings.quiz_synthesis_mode === 'examiner_only' }"
         >
           <input
             v-model="settings.quiz_synthesis_mode"
             type="radio"
-            value="feynman_only"
+            name="quiz_synthesis_mode"
+            value="examiner_only"
             :disabled="disabled"
             style="cursor: pointer"
           />
           <div class="option-content">
-            <span class="option-title">Instant Recall Only (No Quiz)</span>
+            <span class="option-title">Examiner Only (No Quiz)</span>
             <span class="option-desc">
-              Skips multiple-choice questions for a quick voice/text explanation check right after reading.
-            </span>
-          </div>
-        </label>
-
-        <label
-          class="strategy-option"
-          :class="{ active: settings.quiz_synthesis_mode === 'viva' }"
-        >
-          <input
-            v-model="settings.quiz_synthesis_mode"
-            type="radio"
-            value="viva"
-            :disabled="disabled"
-            style="cursor: pointer"
-          />
-          <div class="option-content">
-            <span class="option-title">Viva Bonus Challenge</span>
-            <span class="option-desc">
-              Standard quiz first; after passing, unlocks an oral/written Viva challenge for bonus XP &amp; loot.
-            </span>
-          </div>
-        </label>
-
-        <label
-          class="strategy-option"
-          :class="{ active: settings.quiz_synthesis_mode === 'off' }"
-        >
-          <input
-            v-model="settings.quiz_synthesis_mode"
-            type="radio"
-            value="off"
-            :disabled="disabled"
-            style="cursor: pointer"
-          />
-          <div class="option-content">
-            <span class="option-title">Off (Quiz Only)</span>
-            <span class="option-desc">
-              Standard multiple-choice quiz only, with no extra reflection prompt or Viva challenge.
+              Skips MCQs and opens the spoken/written Examiner directly after reading, with a 1-turn follow-up probe if you miss anything.
             </span>
           </div>
         </label>
       </div>
-    </div>
+    </fieldset>
   </article>
 </template>
 
@@ -199,9 +168,48 @@ h2 {
   color: var(--on-surface);
 }
 
+.fieldset-reset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.fieldset-divider {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.fieldset-legend {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--on-surface);
+  padding: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .strategy-option:hover {
   background: var(--surface-container-lowest);
   box-shadow: 0 8px 16px color-mix(in srgb, var(--on-surface) 6%, transparent);
+}
+
+.strategy-option:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .strategy-option.active {
@@ -213,6 +221,11 @@ h2 {
   margin-top: 4px;
   accent-color: var(--primary);
   cursor: pointer;
+}
+
+.strategy-option input[type='radio']:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .option-title {

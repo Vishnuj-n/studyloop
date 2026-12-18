@@ -156,6 +156,18 @@ export function scoreShortAnswer(questionID, userAnswer) {
   return appBridge().ScoreShortAnswer(questionID, userAnswer)
 }
 
+export function createInstantExamQuestion(notebookID, startPage, endPage, prompt) {
+  return appBridge().CreateInstantExamQuestion(notebookID, startPage, endPage, prompt)
+}
+
+export function scoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe = '') {
+  return appBridge().ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe)
+}
+
+export function completeExaminerTask(taskID, questionID) {
+  return appBridge().CompleteExaminerTask(taskID, questionID)
+}
+
 export function getReviewSession(taskID, notebookID = '') {
   return appBridge().GetReviewSession(taskID, notebookID)
 }

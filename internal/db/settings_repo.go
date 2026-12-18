@@ -67,7 +67,7 @@ func (r *Repository) GetUserSettings() (*models.UserSettings, error) {
 	var s models.UserSettings
 	var activeProfileID sql.NullString
 	err := r.db.QueryRow(`
-		SELECT max_flashcards_per_session, COALESCE(study_start_time, '17:00'), COALESCE(study_end_time, '18:00'), COALESCE(study_slots_json, '[]'), COALESCE(reminders_enabled, 1), COALESCE(show_reward_notifications, 1), COALESCE(ask_profile_on_startup, 1), COALESCE(active_profile_id, ''), COALESCE(cloud_sync_url, ''), COALESCE(cloud_api_token, ''), COALESCE(theme, 'dark-gruvbox'), COALESCE(rag_enabled, 0), COALESCE(rag_notebook_chapter, 1), COALESCE(rag_entire_notebook, 1), COALESCE(rag_queue_study, 1), COALESCE(default_remedial_strategy, 'FAST'), COALESCE(classroom_code, ''), COALESCE(student_username, ''), COALESCE(last_synced_at, 0), COALESCE(analytics_enabled, 0), COALESCE(anonymous_user_id, ''), COALESCE(target_session_words, 3000), COALESCE(min_session_words, 0), COALESCE(max_active_notebooks, 4), COALESCE(quiz_question_count, 8), COALESCE(quiz_passing_score, 70), COALESCE(tutor_style, 'socratic'), COALESCE(llm_prompt_logging, 0), COALESCE(log_level, 'INFO'), COALESCE(prompt_compression_mode, 'OVER_LIMIT'), COALESCE(prompt_compression_rate, 0.80), COALESCE(preferred_language, 'english'), COALESCE(auto_generate_study_notes, 0), COALESCE(notes_detail_level, 'briefing'), COALESCE(notes_model_tier, 'fast'), COALESCE(show_recap_before_reading, 1), COALESCE(quiz_synthesis_mode, 'feynman'), COALESCE(rate_limit_strategy, 'STANDARD')
+		SELECT max_flashcards_per_session, COALESCE(study_start_time, '17:00'), COALESCE(study_end_time, '18:00'), COALESCE(study_slots_json, '[]'), COALESCE(reminders_enabled, 1), COALESCE(show_reward_notifications, 1), COALESCE(ask_profile_on_startup, 1), COALESCE(active_profile_id, ''), COALESCE(cloud_sync_url, ''), COALESCE(cloud_api_token, ''), COALESCE(theme, 'dark-gruvbox'), COALESCE(rag_enabled, 0), COALESCE(rag_notebook_chapter, 1), COALESCE(rag_entire_notebook, 1), COALESCE(rag_queue_study, 1), COALESCE(default_remedial_strategy, 'FAST'), COALESCE(classroom_code, ''), COALESCE(student_username, ''), COALESCE(last_synced_at, 0), COALESCE(analytics_enabled, 0), COALESCE(anonymous_user_id, ''), COALESCE(target_session_words, 3000), COALESCE(min_session_words, 0), COALESCE(max_active_notebooks, 4), COALESCE(quiz_question_count, 8), COALESCE(quiz_passing_score, 70), COALESCE(tutor_style, 'socratic'), COALESCE(llm_prompt_logging, 0), COALESCE(log_level, 'INFO'), COALESCE(prompt_compression_mode, 'OVER_LIMIT'), COALESCE(prompt_compression_rate, 0.80), COALESCE(preferred_language, 'english'), COALESCE(auto_generate_study_notes, 0), COALESCE(notes_detail_level, 'briefing'), COALESCE(notes_model_tier, 'fast'), COALESCE(show_recap_before_reading, 1), COALESCE(quiz_synthesis_mode, 'quiz_only'), COALESCE(rate_limit_strategy, 'STANDARD')
 		FROM user_settings
 		WHERE id = 1
 	`).Scan(&s.MaxFlashcardsPerSession, &s.StudyStartTime, &s.StudyEndTime, &s.StudySlotsJSON, &s.RemindersEnabled, &s.ShowRewardNotifications, &s.AskProfileOnStartup, &activeProfileID, &s.CloudSyncURL, &s.CloudAPIToken, &s.Theme, &s.RAGEnabled, &s.RAGNotebookChapter, &s.RAGEntireNotebook, &s.RAGQueueStudy, &s.DefaultRemedialStrategy, &s.ClassroomCode, &s.StudentUsername, &s.LastSyncedAt, &s.AnalyticsEnabled, &s.AnonymousUserID, &s.TargetSessionWords, &s.MinSessionWords, &s.MaxActiveNotebooks, &s.QuizQuestionCount, &s.QuizPassingScore, &s.TutorStyle, &s.LLMPromptLogging, &s.LogLevel, &s.PromptCompressionMode, &s.PromptCompressionRate, &s.PreferredLanguage, &s.AutoGenerateStudyNotes, &s.NotesDetailLevel, &s.NotesModelTier, &s.ShowRecapBeforeReading, &s.QuizSynthesisMode, &s.RateLimitStrategy)
@@ -102,7 +102,7 @@ func (r *Repository) GetUserSettings() (*models.UserSettings, error) {
 			NotesDetailLevel:        "briefing",
 			NotesModelTier:          "fast",
 			ShowRecapBeforeReading:  true,
-			QuizSynthesisMode:       "feynman",
+			QuizSynthesisMode:       "quiz_only",
 			RateLimitStrategy:       models.RateLimitStrategyStandard,
 		}
 	} else if err != nil {
@@ -122,10 +122,7 @@ func (r *Repository) GetUserSettings() (*models.UserSettings, error) {
 	if s.NotesModelTier == "" {
 		s.NotesModelTier = "fast"
 	}
-	s.QuizSynthesisMode = strings.ToLower(strings.TrimSpace(s.QuizSynthesisMode))
-	if s.QuizSynthesisMode != "viva" && s.QuizSynthesisMode != "off" && s.QuizSynthesisMode != "feynman" && s.QuizSynthesisMode != "feynman_only" {
-		s.QuizSynthesisMode = "feynman"
-	}
+	s.QuizSynthesisMode = NormalizeQuizSynthesisMode(s.QuizSynthesisMode)
 	if s.StudySlotsJSON == "" {
 		s.StudySlotsJSON = "[]"
 	}
@@ -417,6 +414,17 @@ func (r *Repository) GetStudyNotesSettings() (bool, string, bool, error) {
 	return autoGenerate, detailLevel, showRecap, err
 }
 
+// NormalizeQuizSynthesisMode maps current and legacy quiz_synthesis_mode values
+// onto the two mutually exclusive recall modes: "quiz_only" or "examiner_only".
+func NormalizeQuizSynthesisMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "examiner_only", "feynman_only":
+		return "examiner_only"
+	default:
+		return "quiz_only"
+	}
+}
+
 // GetEffectiveQuizSynthesisMode returns the notebook's quiz_synthesis_mode override if set,
 // otherwise falls back to the global user_settings.quiz_synthesis_mode.
 func (r *Repository) GetEffectiveQuizSynthesisMode(notebookID string) string {
@@ -426,32 +434,36 @@ func (r *Repository) GetEffectiveQuizSynthesisMode(notebookID string) string {
 		if err == nil && prefsJSON != "" && prefsJSON != "{}" {
 			var prefs map[string]string
 			if json.Unmarshal([]byte(prefsJSON), &prefs) == nil {
-				if mode := strings.ToLower(strings.TrimSpace(prefs["quiz_synthesis_mode"])); mode == "viva" || mode == "off" || mode == "feynman" || mode == "feynman_only" {
-					return mode
+				if raw, ok := prefs["quiz_synthesis_mode"]; ok && strings.TrimSpace(raw) != "" {
+					return NormalizeQuizSynthesisMode(raw)
 				}
 			}
 		}
 	}
 	settings, err := r.GetUserSettings()
 	if err != nil || settings.QuizSynthesisMode == "" {
-		return "feynman"
+		return "quiz_only"
 	}
-	return settings.QuizSynthesisMode
+	return NormalizeQuizSynthesisMode(settings.QuizSynthesisMode)
 }
 
 // SetNotebookQuizSynthesisMode sets or clears the per-notebook quiz_synthesis_mode override.
 func (r *Repository) SetNotebookQuizSynthesisMode(notebookID, mode string) error {
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	var prefsJSON string
-	_ = r.db.QueryRow(`SELECT COALESCE(preferences_json, '{}') FROM notebooks WHERE id = ?`, notebookID).Scan(&prefsJSON)
+	if err := r.db.QueryRow(`SELECT COALESCE(preferences_json, '{}') FROM notebooks WHERE id = ?`, notebookID).Scan(&prefsJSON); err != nil {
+		return fmt.Errorf("failed to read notebook preferences: %w", err)
+	}
 	prefs := make(map[string]string)
-	if prefsJSON != "" {
-		_ = json.Unmarshal([]byte(prefsJSON), &prefs)
+	if strings.TrimSpace(prefsJSON) != "" && strings.TrimSpace(prefsJSON) != "{}" {
+		if err := json.Unmarshal([]byte(prefsJSON), &prefs); err != nil {
+			return fmt.Errorf("failed to parse notebook preferences: %w", err)
+		}
 	}
 	if mode == "" || mode == "inherit" {
 		delete(prefs, "quiz_synthesis_mode")
 	} else {
-		prefs["quiz_synthesis_mode"] = mode
+		prefs["quiz_synthesis_mode"] = NormalizeQuizSynthesisMode(mode)
 	}
 	encoded, err := json.Marshal(prefs)
 	if err != nil {
