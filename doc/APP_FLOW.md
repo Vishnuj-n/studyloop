@@ -195,7 +195,14 @@ Aggregate exam from past quiz attempts for a chapter. Triggered at chapter compl
 
 ## 6a. Examiner Mode
 
-Optional written assessments with custom page ranges. User-triggered on-demand via the Written Assessment screen (`frontend/src/pages/WrittenAssessment.vue`), not automatically inserted into the queue. Lowest queue priority (tier 0) when queued. Reviews and reading are not blocked.
+Written free-recall assessment (`frontend/src/pages/WrittenAssessment.vue`) supporting both **End-of-Reading Recall** (`quiz_synthesis_mode = examiner_only`) and **on-demand** practice (lowest queue priority, tier 0, when manually queued).
+
+- **Question Mode toggle:** `AI Custom` (LLM-generated from page range) or `Simple` (instant non-AI recall prompt), persisted locally in `examiner_prompt_mode`.
+- **Scoring:** Initial score (`1–10`) is scaled to percent (`score × 10`), returning concise feedback (`What was done well`, `What you missed`, and collapsible `Expected Answer`). Pass/fail and rewards always use this score (no separate follow-up probe; **Concept Rescue** / **Reread** handles remediation).
+- **Pass (≥ passing score):** Learner clicks **Generate Flashcards & Continue** → flashcards created, task marked `COMPLETED`, returns to Dashboard.
+- **Fail (< passing score):** Uses the same `planRemediation()` logic as Quiz:
+  - **Classic:** inserts `REREAD` task first; failing again triggers `SOCRATIC_REMEDIAL` (Concept Rescue).
+  - **Fast:** skips `REREAD` and inserts `SOCRATIC_REMEDIAL` directly.
 
 ---
 

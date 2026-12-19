@@ -166,7 +166,7 @@ Please guide me through an interactive learning session following these steps:
 Let's begin with Step 1 and Step 2!`
 	}
 
-	promptText := fmt.Sprintf("I studied the material provided below from %s and took a quiz.\n\n%s\n\n", materialName, directive)
+	promptText := fmt.Sprintf("I studied the material provided below from %s and took an assessment.\n\n%s\n\n", materialName, directive)
 
 	promptText = appendFailedQuestionsSection(promptText, task)
 
@@ -197,7 +197,13 @@ func appendFailedQuestionsSection(promptText string, task models.StudyQueueTask)
 				userAns = "(No answer)"
 			}
 			fmt.Fprintf(&builder, "   My Answer: %s\n", userAns)
-			fmt.Fprintf(&builder, "   Correct Answer: %s\n\n", q.CorrectAnswer)
+			if feedback := strings.TrimSpace(q.Feedback); feedback != "" {
+				fmt.Fprintf(&builder, "   AI Feedback (what I missed): %s\n\n", feedback)
+			} else if correct := strings.TrimSpace(q.CorrectAnswer); correct != "" {
+				fmt.Fprintf(&builder, "   Correct Answer: %s\n\n", correct)
+			} else {
+				builder.WriteString("\n")
+			}
 		}
 		return builder.String()
 	}

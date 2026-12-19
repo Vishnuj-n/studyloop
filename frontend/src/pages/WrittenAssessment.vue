@@ -256,8 +256,19 @@
           </div>
         </div>
 
-        <!-- eslint-disable-next-line vue/no-v-html -->
-        <div v-else class="result-panel__feedback" v-html="renderedFeedback"></div>
+        <div v-else class="result-panel__feedback-wrap">
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <div class="result-panel__feedback" v-html="renderedFeedbackMain"></div>
+          <details
+            v-if="renderedExpectedAnswer"
+            class="expected-answer-details"
+            :open="(result.score ?? 0) < 8"
+          >
+            <summary>Compare with model answer</summary>
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div class="result-panel__feedback" v-html="renderedExpectedAnswer"></div>
+          </details>
+        </div>
 
         <p v-if="!showFollowUpProbe && remediationStatusMessage" class="remediation-status-msg">
           {{ remediationStatusMessage }}
@@ -499,14 +510,7 @@ const dashboardButtonLabel = computed(() => {
 
 const canSubmit = computed(() => userAnswer.value.trim().length > 0 && !scoring.value)
 
-const showFollowUpProbe = computed(
-  () =>
-    !!result.value &&
-    !result.value.followUpUsed &&
-    !feedbackRevealed.value &&
-    result.value.score < 8 &&
-    Boolean(result.value.probeQuestion)
-)
+const showFollowUpProbe = computed(() => false)
 
 const canSubmitFollowUp = computed(() => followUpAnswer.value.trim().length > 0 && !scoring.value)
 
@@ -523,9 +527,22 @@ const scoreClass = computed(() => {
   return 'score--low'
 })
 
-const renderedFeedback = computed(() => {
-  if (!result.value?.feedback) return ''
-  return renderMarkdown(result.value.feedback)
+const feedbackParts = computed(() => {
+  const raw = result.value?.feedback || ''
+  const match = raw.match(/###\s*Expected Answer\s*\n([\s\S]*)$/i)
+  if (!match) return { main: raw, expected: '' }
+  return {
+    main: raw.slice(0, match.index).trim(),
+    expected: match[1].trim(),
+  }
+})
+
+const renderedFeedbackMain = computed(() => {
+  return feedbackParts.value.main ? renderMarkdown(feedbackParts.value.main) : ''
+})
+
+const renderedExpectedAnswer = computed(() => {
+  return feedbackParts.value.expected ? renderMarkdown(feedbackParts.value.expected) : ''
 })
 
 const sttShortcut = computed(() => {
@@ -1314,6 +1331,43 @@ function reset() {
 }
 .score--low .score-num {
   color: #dc2626;
+}
+
+.result-panel__feedback-wrap {
+  display: grid;
+  gap: 12px;
+}
+
+.expected-answer-details {
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: var(--surface-container-low);
+}
+
+.expected-answer-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-text);
+  list-style: none;
+}
+
+.expected-answer-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.expected-answer-details summary::before {
+  content: '▸ ';
+}
+
+.expected-answer-details[open] summary::before {
+  content: '▾ ';
+}
+
+.expected-answer-details[open] summary {
+  margin-bottom: 8px;
+  color: var(--on-surface);
 }
 
 .result-panel__feedback {

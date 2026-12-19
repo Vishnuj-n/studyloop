@@ -421,8 +421,8 @@ func TestScoreShortAnswer_DynamicProbeThresholdAndSchemaOrder(t *testing.T) {
 	if res["probe_hint"] != "" || res["probe_question"] != "" {
 		t.Fatalf("expected empty probe for passing score 7/10 at 70%% threshold, got hint=%q q=%q", res["probe_hint"], res["probe_question"])
 	}
-	if !strings.Contains(llm.lastPrompt, `{"score":number,"probe_hint":"...","probe_question":"...","feedback":"..."}`) {
-		t.Errorf("expected probe fields before feedback in prompt schema")
+	if !strings.Contains(llm.lastPrompt, `{"score":number,"feedback":"..."}`) {
+		t.Errorf("expected simplified {score, feedback} schema in prompt")
 	}
 }
 

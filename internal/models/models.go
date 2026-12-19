@@ -136,6 +136,7 @@ type FailedQuestionDetail struct {
 	Options       []string `json:"options"`
 	CorrectAnswer string   `json:"correct_answer"`
 	UserAnswer    string   `json:"user_answer"`
+	Feedback      string   `json:"feedback,omitempty"`
 }
 
 type DiagnosticSubConcept struct {
