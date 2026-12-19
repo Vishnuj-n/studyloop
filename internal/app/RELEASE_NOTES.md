@@ -1,18 +1,13 @@
 ## ✨ Features
-- **Custom Prompt Studio Variants** – You can now choose from multiple prompt‑studio variants when configuring notes, giving you more flexibility in how notes are generated and displayed.
+- **Enhanced Feynman‑Only Mode** – The teach‑back check is now calibrated for the Feynman‑only study flow, providing more accurate feedback when you explain concepts in your own words.
 
 ## 🚀 Improvements
-- **Modal Design Refresh** – Modal windows now follow the updated design tokens, with aligned borders and improved contrast for a cleaner, more accessible look.  
-- **Calendar Reliability** – Calendar entries now generate unique IDs even in environments without `crypto.getRandomValues`, preventing duplicate or missing events.  
-- **Notebook Management** – Deleting a notebook no longer removes shared topics, and deck overviews are deduplicated for clearer organization.  
-- **Certificate Statistics** – Mature cards are now counted correctly, giving you more accurate progress metrics.  
-- **Study Queue Stability** – The queue advances in a forward‑only manner, automatically prunes orphaned tasks, and surfaces similarity‑related errors, resulting in smoother study sessions.
+- **Streamlined Quiz Submission** – You can now submit a Feynman‑only quiz even if you haven’t answered any multiple‑choice questions, making the workflow smoother for open‑ended study sessions.  
+- **More Robust Quiz Experience** – Under‑the‑hood hardening of the quiz component improves stability and responsiveness during study sessions.
 
 ## 🐛 Bug Fixes & Issue Resolutions
-- Fixed a crash when restarting a quiz caused by undefined `notebookID` or `selectedTopicID`.  
-- Resolved migration issues that affected note detail levels, FSRS card duplication, and rank title calculations.  
-- Corrected cursor handling and task reconciliation in the study queue, eliminating stale or orphaned tasks.  
-- Addressed security scan alerts to keep the platform safe and compliant.  
+- **Flashcard Generation Persistence** – Pending flashcard generation tasks are now retained after you pass a quiz, ensuring you don’t lose scheduled flashcards.
 
----  
+---
+
 *Thanks for using Studyloop!*

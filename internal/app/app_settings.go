@@ -214,10 +214,7 @@ func (a *App) UpdateUserSettings(s models.UserSettings) map[string]interface{} {
 	default:
 		s.NotesModelTier = "fast"
 	}
-	s.QuizSynthesisMode = strings.ToLower(strings.TrimSpace(s.QuizSynthesisMode))
-	if s.QuizSynthesisMode != "viva" && s.QuizSynthesisMode != "off" && s.QuizSynthesisMode != "feynman" && s.QuizSynthesisMode != "feynman_only" {
-		s.QuizSynthesisMode = "feynman"
-	}
+	s.QuizSynthesisMode = db.NormalizeQuizSynthesisMode(s.QuizSynthesisMode)
 	if s.MaxActiveNotebooks < 0 || s.MaxActiveNotebooks > maxActiveNotebooksLimit {
 		return map[string]interface{}{"error": fmt.Sprintf("max active notebooks must be between 0 (unlimited) and %d", maxActiveNotebooksLimit)}
 	}

@@ -71,11 +71,15 @@ func TestSubmitQuizAttemptAfterMaxReturnsManualReviewWithoutReread(t *testing.T)
 	app := newClassicTestApp(t)
 	mustInsertActiveQuizTask(t, "nb-quiz-max", "topic-quiz-max", "task-quiz-max", 100)
 
+	mustInsertMockChunk(t, "nb-quiz-max", "topic-quiz-max", "chunk-quiz-max-p4", 4)
+	mustInsertMockChunk(t, "nb-quiz-max", "topic-quiz-max", "chunk-quiz-max-p1", 1)
 	if _, err := testRepo.ExecForTest(`
-		INSERT INTO fsrs_cards (id, topic_id, prompt, answer)
-		VALUES ('dummy-card-1', 'topic-quiz-max', 'Prompt 1', 'Answer 1')
+		INSERT INTO fsrs_cards (id, topic_id, source_chunk_id, prompt, answer)
+		VALUES
+			('dummy-card-1', 'topic-quiz-max', 'chunk-quiz-max-p4', 'Prompt 1', 'Answer 1'),
+			('preserved-card-1', 'topic-quiz-max', 'chunk-quiz-max-p1', 'Prompt P1', 'Answer P1')
 	`); err != nil {
-		t.Fatalf("failed to insert dummy FSRS card: %v", err)
+		t.Fatalf("failed to insert dummy FSRS cards: %v", err)
 	}
 
 	tx, err := testRepo.Begin()
@@ -120,7 +124,15 @@ func TestSubmitQuizAttemptAfterMaxReturnsManualReviewWithoutReread(t *testing.T)
 		t.Fatalf("query FSRS cards count failed: %v", err)
 	}
 	if cardExists {
-		t.Fatalf("expected FSRS cards to be deleted on max reread failure, but found")
+		t.Fatalf("expected FSRS card in failed page range to be deleted on max reread failure, but found")
+	}
+
+	preservedExists, err := testRepo.FlashcardExistsByID("preserved-card-1")
+	if err != nil {
+		t.Fatalf("query preserved FSRS card failed: %v", err)
+	}
+	if !preservedExists {
+		t.Fatalf("expected FSRS card outside failed page range to be preserved on max reread failure, but it was deleted")
 	}
 
 	failedTask, err := testRepo.GetTaskByID("task-quiz-max")

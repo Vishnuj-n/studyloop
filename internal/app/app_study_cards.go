@@ -300,7 +300,7 @@ func checkAndInsertMilestoneExam(repo *db.Repository, task models.StudyQueueTask
 		return
 	}
 
-	if repo.GetEffectiveQuizSynthesisMode(task.NotebookID) == "feynman_only" {
+	if repo.GetEffectiveQuizSynthesisMode(task.NotebookID) == "examiner_only" {
 		return
 	}
 
@@ -515,6 +515,36 @@ func (a *App) ScoreShortAnswer(questionID, userAnswer string) map[string]interfa
 		return map[string]interface{}{"error": errStudyServiceNotInitialized}
 	}
 	return a.studyService.ScoreShortAnswer(questionID, userAnswer)
+}
+
+func (a *App) CreateInstantExamQuestion(notebookID string, startPage, endPage int, prompt string) map[string]interface{} {
+	if _, errMap := requireRepo(a); errMap != nil {
+		return errMap
+	}
+	if a.studyService == nil {
+		return map[string]interface{}{"error": errStudyServiceNotInitialized}
+	}
+	return a.studyService.CreateInstantExamQuestion(notebookID, startPage, endPage, prompt)
+}
+
+func (a *App) ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe string) map[string]interface{} {
+	if _, errMap := requireRepo(a); errMap != nil {
+		return errMap
+	}
+	if a.studyService == nil {
+		return map[string]interface{}{"error": errStudyServiceNotInitialized}
+	}
+	return a.studyService.ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe)
+}
+
+func (a *App) CompleteExaminerTask(taskID, questionID string) map[string]interface{} {
+	if _, errMap := requireRepo(a); errMap != nil {
+		return errMap
+	}
+	if a.studyService == nil {
+		return map[string]interface{}{"error": errStudyServiceNotInitialized}
+	}
+	return a.studyService.CompleteExaminerTask(taskID, questionID)
 }
 
 

@@ -1,5 +1,9 @@
 <template>
-  <StudyPageLayout eyebrow="Assessment" title="Written Assessment">
+  <StudyPageLayout
+    eyebrow="Assessment"
+    title="Written Assessment"
+    :subtitle="activeTaskId ? 'Examiner Only recall check — explain in your own words.' : ''"
+  >
     <!-- Toolbar: notebook selector -->
     <template #toolbar>
       <div class="toolbar-field">
@@ -8,7 +12,7 @@
           id="wa-notebook-select"
           v-model="selectedNotebookID"
           class="ghost-select"
-          :disabled="loading || scoring"
+          :disabled="loading || scoring || Boolean(activeTaskId)"
         >
           <option value="">— Select Notebook —</option>
           <option v-for="nb in notebooks" :key="nb.id" :value="nb.id">{{ nb.title }}</option>
@@ -36,7 +40,7 @@
               type="number"
               :min="selectedNotebook?.start_page || 1"
               :max="selectedNotebook?.end_page || selectedNotebook?.page_count || 99999"
-              :disabled="loading"
+              :disabled="loading || Boolean(activeTaskId)"
             />
           </div>
           <div class="number-field">
@@ -48,7 +52,7 @@
               type="number"
               :min="selectedNotebook?.start_page || 1"
               :max="selectedNotebook?.end_page || selectedNotebook?.page_count || 99999"
-              :disabled="loading"
+              :disabled="loading || Boolean(activeTaskId)"
             />
           </div>
           <button
@@ -59,7 +63,19 @@
           >
             {{ loading ? 'Generating…' : 'Generate Question' }}
           </button>
+          <button
+            id="wa-instant-btn"
+            class="ghost-btn"
+            :disabled="!canUseInstantPrompt"
+            @click="useInstantPrompt"
+          >
+            Skip waiting — explain freely
+          </button>
         </div>
+
+        <p v-if="loading && !question" class="config-panel__status" role="status" aria-live="polite">
+          Generating your question… You can wait or skip ahead to explain freely.
+        </p>
 
         <!-- Error state -->
         <article v-if="error" class="state-panel state-panel--error">
@@ -80,10 +96,21 @@
         <!-- Question card -->
         <article class="question-card">
           <p class="question-prompt">{{ question.prompt }}</p>
-          <span v-if="question.sourcePageStart > 0 && question.sourcePageEnd > 0" class="source-badge">
-            Pages {{ question.sourcePageStart }}–{{ question.sourcePageEnd }}
-          </span>
-          <span v-else class="source-badge">Source: Notebook</span>
+          <div class="question-card__meta">
+            <span v-if="question.sourcePageStart > 0 && question.sourcePageEnd > 0" class="source-badge">
+              Pages {{ question.sourcePageStart }}–{{ question.sourcePageEnd }}
+            </span>
+            <span v-else class="source-badge">Source: Notebook</span>
+            <button
+              v-if="question.llmTier === 'instant'"
+              type="button"
+              class="ghost-btn"
+              :disabled="scoring"
+              @click="switchInstantPrompt"
+            >
+              Switch prompt
+            </button>
+          </div>
         </article>
 
         <!-- Answer textarea -->
@@ -99,6 +126,7 @@
             autocomplete="off"
             :disabled="scoring"
           />
+          <p class="field-reassurance">2–4 plain sentences is plenty — focus on the core idea in your own words.</p>
         </div>
 
         <!-- STT Tip -->
@@ -120,7 +148,12 @@
 
         <!-- Actions row -->
         <div class="form-footer">
-          <button id="wa-discard-btn" class="ghost-btn" :disabled="scoring" @click="reset">
+          <button
+            id="wa-discard-btn"
+            class="ghost-btn ghost-btn--danger"
+            :disabled="scoring"
+            @click="confirmAndReset"
+          >
             Discard
           </button>
           <button
@@ -153,19 +186,84 @@
             <span class="score-num">{{ formattedScore }}</span>
             <span class="score-denom">/10</span>
           </div>
+          <span v-if="result.initialScore !== undefined && result.followUpUsed" class="source-badge">
+            Initial: {{ result.initialScore }}/10 &rarr; Follow-up: {{ result.score }}/10
+          </span>
+        </div>
+
+        <!-- 1-turn non-spoiling follow-up probe when initial score < 8/10 -->
+        <div v-if="showFollowUpProbe" class="follow-up-probe">
+          <p v-if="result.score >= 7" class="probe-status-note">
+            Your initial answer already meets the passing threshold — answering this quick follow-up lets you strengthen it before finalizing.
+          </p>
+          <p v-else class="probe-status-note">
+            Quick follow-up probe — fill in the missing piece before retrying.
+          </p>
+          <div v-if="question?.prompt || result.prompt" class="probe-context">
+            <span class="field-label">Original Question</span>
+            <p class="probe-context__prompt">{{ question?.prompt || result.prompt }}</p>
+            <details v-if="userAnswer.trim()" class="attempt-details">
+              <summary class="attempt-details__summary">View your Attempt 1 answer</summary>
+              <p class="attempt-details__text">{{ userAnswer }}</p>
+            </details>
+          </div>
+          <p v-if="result.probeHint" class="probe-hint"><strong>Focus:</strong> {{ result.probeHint }}</p>
+          <p class="question-prompt">{{ result.probeQuestion }}</p>
+          <div class="answer-field">
+            <label class="field-label" for="wa-followup">Your Follow-up / Clarification</label>
+            <textarea
+              id="wa-followup"
+              v-model="followUpAnswer"
+              class="ghost-textarea"
+              rows="4"
+              placeholder="Speak or type just the missing piece (or clarify your point)…"
+              spellcheck="true"
+              autocomplete="off"
+              :disabled="scoring"
+            />
+            <p class="field-reassurance">
+              2–4 plain sentences is plenty. Dictate with <kbd class="kbd-badge">{{ sttShortcut }}</kbd>.
+            </p>
+          </div>
+          <div class="form-footer">
+            <button
+              id="wa-reveal-feedback-btn"
+              class="ghost-btn"
+              :disabled="scoring"
+              @click="revealFullFeedback"
+            >
+              Show full feedback
+            </button>
+            <button
+              id="wa-submit-followup-btn"
+              class="primary-btn"
+              :disabled="!canSubmitFollowUp"
+              @click="submitFollowUp"
+            >
+              {{ scoring ? 'Re-scoring…' : 'Submit Follow-up' }}
+            </button>
+          </div>
         </div>
 
         <!-- eslint-disable-next-line vue/no-v-html -->
-        <div class="result-panel__feedback" v-html="renderedFeedback"></div>
+        <div v-else class="result-panel__feedback" v-html="renderedFeedback"></div>
 
-        <div class="form-footer">
+        <p v-if="!showFollowUpProbe && remediationStatusMessage" class="remediation-status-msg">
+          {{ remediationStatusMessage }}
+        </p>
+
+        <article v-if="error" class="state-panel state-panel--error">
+          <p class="state-text">{{ error }}</p>
+        </article>
+
+        <div v-if="!showFollowUpProbe" class="form-footer">
           <button
             id="wa-dashboard-btn"
             class="primary-btn"
             :disabled="navigatingAway"
             @click="goToDashboard"
           >
-            {{ navigatingAway ? 'Navigating…' : 'Back to Dashboard' }}
+            {{ dashboardButtonLabel }}
           </button>
           <button id="wa-new-btn" class="ghost-btn" :disabled="navigatingAway" @click="reset">
             New Question
@@ -183,7 +281,10 @@ import BaseIcon from '../components/BaseIcon.vue'
 import {
   getNotebooks,
   generateComprehensiveExam,
+  createInstantExamQuestion,
   scoreShortAnswer,
+  scoreShortAnswerFollowUp,
+  completeExaminerTask,
   generateFlashcards,
 } from '../services/appApi.js'
 import { renderMarkdown } from '../services/markdown'
@@ -202,7 +303,93 @@ const navigatingAway = ref(false)
 const error = ref('')
 const question = ref(null)
 const userAnswer = ref('')
+const followUpAnswer = ref('')
+const feedbackRevealed = ref(false)
+const taskCompleted = ref(false)
+const flashcardError = ref(false)
+const instantPromptIndex = ref(0)
 const result = ref(null)
+let generateRequestToken = 0
+
+const activeTaskId = computed(() =>
+  String(route.query.taskId || route.query.quizTaskId || '').trim()
+)
+
+const sessionStorageKey = computed(() =>
+  activeTaskId.value ? `examiner_session_${activeTaskId.value}` : ''
+)
+
+function persistSessionState() {
+  if (!sessionStorageKey.value || typeof sessionStorage === 'undefined') return
+  try {
+    if (!question.value && !result.value) {
+      sessionStorage.removeItem(sessionStorageKey.value)
+      return
+    }
+    const payload = {
+      question: question.value,
+      userAnswer: userAnswer.value,
+      followUpAnswer: followUpAnswer.value,
+      feedbackRevealed: feedbackRevealed.value,
+      initialScore: result.value?.initialScore ?? null,
+      result: result.value,
+      probeHint: result.value?.probeHint || '',
+      probeQuestion: result.value?.probeQuestion || '',
+      showFollowUpProbe: showFollowUpProbe.value,
+      taskCompleted: taskCompleted.value,
+    }
+    sessionStorage.setItem(sessionStorageKey.value, JSON.stringify(payload))
+  } catch {
+    // Ignore storage quota/availability errors
+  }
+}
+
+function clearSessionState() {
+  if (!sessionStorageKey.value || typeof sessionStorage === 'undefined') return
+  try {
+    sessionStorage.removeItem(sessionStorageKey.value)
+  } catch {
+    // Ignore storage availability errors
+  }
+}
+
+function restoreSessionState() {
+  if (!sessionStorageKey.value || typeof sessionStorage === 'undefined') return false
+  try {
+    const raw = sessionStorage.getItem(sessionStorageKey.value)
+    if (!raw) return false
+    const saved = JSON.parse(raw)
+    if (!saved || (!saved.question && !saved.result)) return false
+    question.value = saved.question || null
+    userAnswer.value = saved.userAnswer || ''
+    followUpAnswer.value = saved.followUpAnswer || ''
+    feedbackRevealed.value = Boolean(saved.feedbackRevealed)
+    taskCompleted.value = Boolean(saved.taskCompleted)
+    result.value = saved.result || null
+    if (result.value && saved.initialScore !== null && saved.initialScore !== undefined) {
+      result.value.initialScore = saved.initialScore
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+watch(
+  [question, userAnswer, followUpAnswer, feedbackRevealed, result, taskCompleted],
+  () => {
+    persistSessionState()
+  },
+  { deep: true }
+)
+
+const INSTANT_PROMPTS = [
+  "Assume you're teaching me this section from scratch—explain how it works in your own words.",
+  'Explain the core mechanism or argument of this section as if teaching a peer.',
+  'What problem does this section solve, and how does the solution work step by step?',
+  'Summarize the most important concepts here and how they connect to each other.',
+  'What would break or fail if the main idea in this section were missing or wrong?',
+]
 
 const selectedNotebook = computed(() =>
   notebooks.value.find((n) => n.id === selectedNotebookID.value)
@@ -229,7 +416,55 @@ const canGenerate = computed(
     !loading.value
 )
 
+const canUseInstantPrompt = computed(
+  () =>
+    Boolean(selectedNotebookID.value) &&
+    startPage.value > 0 &&
+    endPage.value >= startPage.value
+)
+
+const remediationStatusMessage = computed(() => {
+  const action = result.value?.remediationAction
+  if (action === 'reread') {
+    return 'A focused reread task has been queued for this section.'
+  }
+  if (action === 'socratic_rescue') {
+    return 'A Socratic Rescue tutoring session has been queued next.'
+  }
+  if (action === 'external_help_required') {
+    return 'Flagged for external review — your next topic is unlocked on the Dashboard.'
+  }
+  return ''
+})
+
+const dashboardButtonLabel = computed(() => {
+  if (navigatingAway.value) {
+    return result.value?.flashcardsPending ? 'Generating Flashcards…' : 'Navigating…'
+  }
+  if (flashcardError.value) {
+    return 'Retry Flashcards & Continue'
+  }
+  if (result.value?.flashcardsPending) {
+    return 'Generate Flashcards & Continue'
+  }
+  if (activeTaskId.value) {
+    return 'Finish & Back to Dashboard'
+  }
+  return 'Back to Dashboard'
+})
+
 const canSubmit = computed(() => userAnswer.value.trim().length > 0 && !scoring.value)
+
+const showFollowUpProbe = computed(
+  () =>
+    !!result.value &&
+    !result.value.followUpUsed &&
+    !feedbackRevealed.value &&
+    result.value.score < 8 &&
+    Boolean(result.value.probeQuestion)
+)
+
+const canSubmitFollowUp = computed(() => followUpAnswer.value.trim().length > 0 && !scoring.value)
 
 const formattedScore = computed(() => {
   const s = result.value?.score
@@ -295,13 +530,17 @@ onMounted(async () => {
       endPage.value = Math.min(startPage.value + 5, maxP)
     }
 
+    const restored = restoreSessionState()
+
     const isAutoGenerate = Array.isArray(autoGenerate)
       ? autoGenerate.includes('true')
       : autoGenerate === 'true'
 
     if (isAutoGenerate && selectedNotebookID.value) {
       await router.replace({ query: { ...route.query, autoGenerate: undefined } })
-      await generate(false)
+      if (!restored) {
+        await generate(false)
+      }
     }
   } catch {
     error.value = 'Failed to load notebooks.'
@@ -313,16 +552,23 @@ onMounted(async () => {
 async function goToDashboard() {
   if (navigatingAway.value) return
   navigatingAway.value = true
+  error.value = ''
+  flashcardError.value = false
 
-  const quizTaskId = String(route.query.quizTaskId || '')
-  const isFlashcardsPending = route.query.flashcardsPending === 'true'
+  const taskIdForCards = activeTaskId.value
+  const isFlashcardsPending =
+    route.query.flashcardsPending === 'true' || Boolean(result.value?.flashcardsPending)
   const query = {}
 
-  if (quizTaskId && isFlashcardsPending) {
-    // Strip params from route query to prevent repeat executions on navigation/refresh
-    await router.replace({ query: { ...route.query, quizTaskId: undefined, flashcardsPending: undefined } })
+  if (taskIdForCards && isFlashcardsPending) {
     try {
-      const genResult = await generateFlashcards(quizTaskId)
+      const genResult = await generateFlashcards(taskIdForCards)
+      if (genResult?.error) {
+        error.value = genResult.error
+        flashcardError.value = true
+        navigatingAway.value = false
+        return
+      }
       if (genResult?.rewards) {
         window.dispatchEvent(
           new CustomEvent('study-reward-earned', { detail: { rewards: genResult.rewards } })
@@ -332,29 +578,46 @@ async function goToDashboard() {
       if (cardsCount > 0) {
         query.flashcardsCreated = cardsCount
       }
+      if (result.value) {
+        result.value.flashcardsPending = false
+      }
+      await router.replace({
+        query: {
+          ...route.query,
+          taskId: undefined,
+          quizTaskId: undefined,
+          flashcardsPending: undefined,
+        },
+      })
     } catch (err) {
       console.warn('[FLASHCARD_PIPELINE] Deferred flashcard generation failed in WrittenAssessment:', err)
-      error.value = 'Flashcard generation failed. Returning to dashboard...'
+      error.value = err?.message || 'Flashcard generation failed. Please retry.'
+      flashcardError.value = true
+      navigatingAway.value = false
+      return
     }
   }
 
+  clearSessionState()
   router.push({ path: '/dashboard', query })
 }
 
 async function generate(isRetry = false) {
+  const reqToken = ++generateRequestToken
   error.value = ''
+  flashcardError.value = false
   question.value = null
   result.value = null
   if (!isRetry) userAnswer.value = ''
   loading.value = true
   try {
-    const quizTaskId = String(route.query.quizTaskId || '')
     const res = await generateComprehensiveExam(
       selectedNotebookID.value,
       startPage.value,
       endPage.value,
-      quizTaskId
+      activeTaskId.value
     )
+    if (reqToken !== generateRequestToken) return
     if (res.error) {
       error.value = res.error
       return
@@ -371,13 +634,148 @@ async function generate(isRetry = false) {
       sourcePageEnd: res.source_page_end,
     }
   } catch (e) {
+    if (reqToken !== generateRequestToken) return
     error.value = e?.message ?? 'Exam generation failed.'
   } finally {
-    loading.value = false
+    if (reqToken === generateRequestToken) {
+      loading.value = false
+    }
   }
 }
 
 const scrollToTop = () => document.querySelector('.content-shell')?.scrollTo({ top: 0, behavior: 'smooth' })
+
+async function useInstantPrompt() {
+  if (!canUseInstantPrompt.value) return
+  const reqToken = ++generateRequestToken
+  error.value = ''
+  flashcardError.value = false
+  question.value = null
+  result.value = null
+  userAnswer.value = ''
+  followUpAnswer.value = ''
+  feedbackRevealed.value = false
+  taskCompleted.value = false
+  loading.value = true
+  try {
+    const prompt = INSTANT_PROMPTS[instantPromptIndex.value % INSTANT_PROMPTS.length]
+    const res = await createInstantExamQuestion(
+      selectedNotebookID.value,
+      startPage.value,
+      endPage.value,
+      prompt
+    )
+    if (reqToken !== generateRequestToken) return
+    if (res.error) {
+      error.value = res.error
+      return
+    }
+    question.value = {
+      questionId: res.questionID,
+      prompt: res.prompt,
+      topicId: res.topicID,
+      notebookId: res.notebook_id,
+      startPage: res.start_page,
+      endPage: res.end_page,
+      llmTier: res.llm_tier,
+      sourcePageStart: res.source_page_start,
+      sourcePageEnd: res.source_page_end,
+    }
+  } catch (e) {
+    if (reqToken !== generateRequestToken) return
+    error.value = e?.message ?? 'Failed to start instant prompt.'
+  } finally {
+    if (reqToken === generateRequestToken) {
+      loading.value = false
+    }
+  }
+}
+
+async function switchInstantPrompt() {
+  if (userAnswer.value.trim().length > 0 && !window.confirm('Switch prompt and discard your current draft?')) {
+    return
+  }
+  instantPromptIndex.value = (instantPromptIndex.value + 1) % INSTANT_PROMPTS.length
+  await useInstantPrompt()
+}
+
+async function maybeFinalizeQuizTask() {
+  const currentTaskId = activeTaskId.value
+  if (!currentTaskId || taskCompleted.value) return
+  const qId = question.value?.questionId || ''
+  if (!qId) {
+    error.value = 'Invalid question: missing question ID for task completion.'
+    return
+  }
+  try {
+    const res = await completeExaminerTask(currentTaskId, qId)
+    if (res?.error) {
+      error.value = res.error
+      return
+    }
+    taskCompleted.value = true
+    if (res?.rewards) {
+      window.dispatchEvent(
+        new CustomEvent('study-reward-earned', { detail: { rewards: res.rewards } })
+      )
+    }
+    if (result.value) {
+      result.value.flashcardsPending = Boolean(res.flashcards_pending)
+      result.value.remediationAction = res.remediation_action || ''
+      result.value.followUpTaskId = res.follow_up_task_id || ''
+      result.value.passed = Boolean(res.passed)
+      result.value.passingScore = res.passing_score
+    }
+  } catch (e) {
+    error.value = e?.message ?? 'Failed to complete queued examiner task.'
+  }
+}
+
+async function revealFullFeedback() {
+  feedbackRevealed.value = true
+  if (result.value) {
+    await maybeFinalizeQuizTask()
+  }
+}
+
+async function submitFollowUp() {
+  if (!question.value || !result.value || !followUpAnswer.value.trim()) return
+  error.value = ''
+  scoring.value = true
+  try {
+    const res = await scoreShortAnswerFollowUp(
+      question.value.questionId,
+      userAnswer.value.trim(),
+      followUpAnswer.value.trim(),
+      result.value.probeQuestion || ''
+    )
+    if (res.error) {
+      error.value = res.error
+      return
+    }
+    const initialScore = result.value.score
+    result.value = {
+      questionId: res.question_id,
+      prompt: res.prompt,
+      score: res.score,
+      initialScore,
+      followUpUsed: true,
+      feedback: res.feedback,
+      probeHint: '',
+      probeQuestion: '',
+      flashcardsPending: false,
+      remediationAction: '',
+      followUpTaskId: '',
+    }
+    feedbackRevealed.value = true
+    await maybeFinalizeQuizTask()
+    scrollToTop()
+  } catch (e) {
+    error.value = e?.message ?? 'Follow-up scoring failed.'
+  } finally {
+    scoring.value = false
+  }
+}
 
 async function submitAnswer() {
   if (!question.value || !userAnswer.value.trim()) return
@@ -393,11 +791,23 @@ async function submitAnswer() {
       error.value = res.error
       return
     }
+    const hasProbe = res.score < 8 && Boolean(res.probe_question)
+    feedbackRevealed.value = !hasProbe
     result.value = {
       questionId: res.question_id,
       prompt: res.prompt,
       score: res.score,
+      initialScore: res.score,
+      followUpUsed: false,
       feedback: res.feedback,
+      probeHint: res.probe_hint || '',
+      probeQuestion: res.probe_question || '',
+      flashcardsPending: false,
+      remediationAction: '',
+      followUpTaskId: '',
+    }
+    if (!hasProbe) {
+      await maybeFinalizeQuizTask()
     }
     scrollToTop()
   } catch (e) {
@@ -407,11 +817,25 @@ async function submitAnswer() {
   }
 }
 
+function confirmAndReset() {
+  if (userAnswer.value.trim().length > 0 && !window.confirm('Discard your typed answer?')) {
+    return
+  }
+  reset()
+}
+
 function reset() {
+  generateRequestToken++
+  loading.value = false
   question.value = null
   result.value = null
   userAnswer.value = ''
+  followUpAnswer.value = ''
+  feedbackRevealed.value = false
+  taskCompleted.value = false
+  flashcardError.value = false
   error.value = ''
+  clearSessionState()
   scrollToTop()
 }
 </script>
@@ -687,6 +1111,11 @@ function reset() {
 }
 
 .ghost-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--on-surface);
+}
+
+.ghost-btn--danger:hover:not(:disabled) {
   border-color: #ef4444;
   color: #dc2626;
 }
@@ -820,6 +1249,94 @@ function reset() {
   border-left: 3px solid var(--primary);
   margin: 12px 0;
   padding-left: 12px;
+  color: var(--muted-text);
+}
+
+.question-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.follow-up-probe {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface-container-low);
+}
+
+.config-panel__status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-text);
+  font-style: italic;
+}
+
+.field-reassurance {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
+.probe-status-note {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.probe-context {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-container-lowest);
+  border: 1px solid var(--outline-variant);
+}
+
+.probe-context__prompt {
+  margin: 0;
+  font-size: 14px;
+  color: var(--on-surface);
+  line-height: 1.5;
+}
+
+.attempt-details {
+  margin-top: 4px;
+}
+
+.attempt-details__summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-text);
+}
+
+.attempt-details__text {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--muted-text);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.remediation-status-msg {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--surface-container-low);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.probe-hint {
+  margin: 0;
+  font-size: 13px;
   color: var(--muted-text);
 }
 

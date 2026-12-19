@@ -213,14 +213,16 @@ func (a *App) CompleteReading(taskID string, splitPage int) map[string]interface
 		return map[string]interface{}{"error": "task has no topic or notebook", "code": 422}
 	}
 
-	// 3. Load user settings once for compression mode and word ceilings
+	// 3. Load user settings once for compression mode, word ceilings, and passing score
 	targetWords := defaultTargetSessionWords
 	compressionMode := ""
+	passingScore := 0
 	if settings, sErr := repo.GetUserSettings(); sErr == nil && settings != nil {
 		compressionMode = settings.PromptCompressionMode
 		if settings.TargetSessionWords > 0 {
 			targetWords = settings.TargetSessionWords
 		}
+		passingScore = settings.QuizPassingScore
 	}
 
 	// 4. Retrieve candidate chunks using fallback ladder
@@ -289,12 +291,14 @@ func (a *App) CompleteReading(taskID string, splitPage int) map[string]interface
 	}
 
 	var quizPayload models.QuizTaskPayload
-	if a.repo.GetEffectiveQuizSynthesisMode(task.NotebookID) == "feynman_only" {
-		// ponytail: 0-latency voice-first Feynman check skips MCQ generation
+	if repo.GetEffectiveQuizSynthesisMode(task.NotebookID) == "examiner_only" {
+		if passingScore <= 0 {
+			return fail("quiz_passing_score is not configured in user settings")
+		}
 		quizPayload = models.QuizTaskPayload{
-			Mode:         "feynman_only",
+			Mode:         "examiner_only",
 			Questions:    []models.QuizTaskQuestion{},
-			PassingScore: 70,
+			PassingScore: passingScore,
 		}
 	} else {
 		var genErr error

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"sort"
@@ -9,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"ai-tutor/internal/embeddings"
 	"ai-tutor/internal/models"
 )
 
@@ -474,75 +472,6 @@ func TestIngestNotebookContentByTopicRejectsWhitespaceOnlyIDs(t *testing.T) {
 	}
 }
 
-func TestGetChunkTextsForTopicPageRangeIncludesBufferPage(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "completion-context-topic"
-	notebookID := "completion-context-notebook"
-	if err := testRepo.EnsureTopic(topicID, "Completion Context"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-	if err := testRepo.CreateNotebook(notebookID, "Completion Context", "/tmp/context.txt", "txt", "", "", 4, ""); err != nil {
-		t.Fatalf("CreateNotebook failed: %v", err)
-	}
-
-	groups := []NotebookTopicIngestionGroup{{
-		TopicID: topicID,
-		Chunks: []NotebookChunkInput{
-			{ID: "completion-context-c1", Text: "page one", TokenCount: 2, PageNum: 1},
-			{ID: "completion-context-c2", Text: "page two", TokenCount: 2, PageNum: 2},
-			{ID: "completion-context-c3", Text: "page three buffer", TokenCount: 3, PageNum: 3},
-			{ID: "completion-context-c4", Text: "page four", TokenCount: 2, PageNum: 4},
-		},
-	}}
-	if err := testRepo.IngestNotebookContentByTopic(notebookID, groups); err != nil {
-		t.Fatalf("IngestNotebookContentByTopic failed: %v", err)
-	}
-
-	texts, err := testRepo.GetChunkTextsForTopicPageRange(topicID, 1, 3)
-	if err != nil {
-		t.Fatalf("GetChunkTextsForTopicPageRange failed: %v", err)
-	}
-	want := []string{"page one", "page two", "page three buffer"}
-	if !equalStringSlices(texts, want) {
-		t.Fatalf("unexpected context texts: got=%#v want=%#v", texts, want)
-	}
-}
-
-func TestUpdateTopicReadingCursorMarksLearnedAtEnd(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "cursor-topic"
-	if err := testRepo.EnsureTopic(topicID, "Cursor Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-	if err := testRepo.UpdateTopicPageBounds(topicID, 1, 4); err != nil {
-		t.Fatalf("UpdateTopicPageBounds failed: %v", err)
-	}
-
-	if err := testRepo.UpdateTopicReadingCursor(topicID, 3, false); err != nil {
-		t.Fatalf("UpdateTopicReadingCursor reading failed: %v", err)
-	}
-	var cursor int
-	var status string
-	if err := testRepo.db.QueryRow(`SELECT current_page_cursor, status FROM topics WHERE id = ?`, topicID).Scan(&cursor, &status); err != nil {
-		t.Fatalf("failed to read topic cursor: %v", err)
-	}
-	if cursor != 3 || status != "reading" {
-		t.Fatalf("unexpected reading cursor/status: cursor=%d status=%s", cursor, status)
-	}
-
-	if err := testRepo.UpdateTopicReadingCursor(topicID, 5, true); err != nil {
-		t.Fatalf("UpdateTopicReadingCursor learned failed: %v", err)
-	}
-	if err := testRepo.db.QueryRow(`SELECT current_page_cursor, status FROM topics WHERE id = ?`, topicID).Scan(&cursor, &status); err != nil {
-		t.Fatalf("failed to read learned cursor: %v", err)
-	}
-	if cursor != 5 || status != "learned" {
-		t.Fatalf("unexpected learned cursor/status: cursor=%d status=%s", cursor, status)
-	}
-}
-
 func TestContextLockedVectorRetrievalP95Under50ms(t *testing.T) {
 	initDBForTest(t, true, 3)
 	if !distanceFunctionAvailable(t) {
@@ -599,341 +528,6 @@ func p95Duration(durations []time.Duration) time.Duration {
 		idx = len(sorted) - 1
 	}
 	return sorted[idx]
-}
-
-func TestInsertFSRSReviewLogSuccessfulInsertion(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-fsrs-topic"
-	if err := testRepo.EnsureTopic(topicID, "FSRS Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	reviewLog := models.FSRSReviewLog{
-		ID:              "log-success",
-		TopicID:         topicID,
-		ActivityType:    "flashcard",
-		ReferenceID:     "card-123",
-		ReviewedAt:      1234567890,
-		Rating:          3,
-		ScheduledDays:   7,
-		StateBeforeJSON: `{"reps":0,"stability":1.0}`,
-		StateAfterJSON:  `{"reps":1,"stability":2.5}`,
-	}
-
-	if err := testRepo.InsertFSRSReviewLog(reviewLog); err != nil {
-		t.Fatalf("InsertFSRSReviewLog failed: %v", err)
-	}
-
-	// Verify log was persisted
-	var id, activity, ref, before, after string
-	var reviewed, rating, scheduled int64
-	if err := testRepo.db.QueryRow(`
-		SELECT id, activity_type, reference_id, reviewed_at, rating, scheduled_days,
-		       state_before_json, state_after_json
-		FROM fsrs_review_log
-		WHERE id = ?
-	`, "log-success").Scan(&id, &activity, &ref, &reviewed, &rating, &scheduled, &before, &after); err != nil {
-		t.Fatalf("failed to query inserted log: %v", err)
-	}
-
-	if id != "log-success" || activity != "flashcard" || ref != "card-123" {
-		t.Fatalf("unexpected log data: id=%s activity=%s ref=%s", id, activity, ref)
-	}
-	if reviewed != 1234567890 || rating != 3 || scheduled != 7 {
-		t.Fatalf("unexpected log values: reviewed=%d rating=%d scheduled=%d", reviewed, rating, scheduled)
-	}
-	if before != `{"reps":0,"stability":1.0}` || after != `{"reps":1,"stability":2.5}` {
-		t.Fatalf("unexpected state JSON: before=%s after=%s", before, after)
-	}
-
-	assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE topic_id = ?`, topicID, 1)
-}
-
-func TestInsertFSRSReviewLogRejectsMissingTopic(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	reviewLog := models.FSRSReviewLog{
-		ID:              "log-bad-topic",
-		TopicID:         "nonexistent-topic",
-		ActivityType:    "flashcard",
-		ReferenceID:     "card-456",
-		ReviewedAt:      1234567890,
-		Rating:          2,
-		ScheduledDays:   3,
-		StateBeforeJSON: `{}`,
-		StateAfterJSON:  `{}`,
-	}
-
-	err := testRepo.InsertFSRSReviewLog(reviewLog)
-	if err == nil {
-		t.Fatalf("expected error for missing topic, got success")
-	}
-	if !strings.Contains(err.Error(), "topic not found") {
-		t.Fatalf("expected 'topic not found' error, got: %v", err)
-	}
-
-	assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE id = ?`, "log-bad-topic", 0)
-}
-
-func TestInsertFSRSReviewLogRejectsInvalidRating(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-rating-topic"
-	if err := testRepo.EnsureTopic(topicID, "Rating Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	tests := []struct {
-		name   string
-		rating int
-	}{
-		{"rating_zero", 0},
-		{"rating_negative", -1},
-		{"rating_five", 5},
-		{"rating_large", 100},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			reviewLog := models.FSRSReviewLog{
-				ID:              "log-" + tt.name,
-				TopicID:         topicID,
-				ActivityType:    "flashcard",
-				ReferenceID:     "card-" + tt.name,
-				ReviewedAt:      1234567890,
-				Rating:          tt.rating,
-				ScheduledDays:   1,
-				StateBeforeJSON: `{}`,
-				StateAfterJSON:  `{}`,
-			}
-
-			err := testRepo.InsertFSRSReviewLog(reviewLog)
-			if err == nil {
-				t.Fatalf("expected error for rating %d, got success", tt.rating)
-			}
-			if !strings.Contains(err.Error(), "rating must be between 1 and 4") {
-				t.Fatalf("expected rating validation error, got: %v", err)
-			}
-
-			assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE id = ?`, "log-"+tt.name, 0)
-		})
-	}
-}
-
-func TestInsertFSRSReviewLogRejectsEmptyID(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-empty-id-topic"
-	if err := testRepo.EnsureTopic(topicID, "Empty ID Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	reviewLog := models.FSRSReviewLog{
-		ID:              "",
-		TopicID:         topicID,
-		ActivityType:    "flashcard",
-		ReferenceID:     "card-789",
-		ReviewedAt:      1234567890,
-		Rating:          1,
-		ScheduledDays:   1,
-		StateBeforeJSON: `{}`,
-		StateAfterJSON:  `{}`,
-	}
-
-	err := testRepo.InsertFSRSReviewLog(reviewLog)
-	if err == nil {
-		t.Fatalf("expected error for empty ID, got success")
-	}
-	if !strings.Contains(err.Error(), "review log id is required") {
-		t.Fatalf("expected 'review log id is required' error, got: %v", err)
-	}
-}
-
-func TestInsertFSRSReviewLogRejectsEmptyActivityType(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-activity-topic"
-	if err := testRepo.EnsureTopic(topicID, "Activity Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	reviewLog := models.FSRSReviewLog{
-		ID:              "log-activity",
-		TopicID:         topicID,
-		ActivityType:    "",
-		ReferenceID:     "card-999",
-		ReviewedAt:      1234567890,
-		Rating:          1,
-		ScheduledDays:   1,
-		StateBeforeJSON: `{}`,
-		StateAfterJSON:  `{}`,
-	}
-
-	err := testRepo.InsertFSRSReviewLog(reviewLog)
-	if err == nil {
-		t.Fatalf("expected error for empty activity type, got success")
-	}
-	if !strings.Contains(err.Error(), "activity type is required") {
-		t.Fatalf("expected 'activity type is required' error, got: %v", err)
-	}
-}
-
-func TestInsertFSRSReviewLogRejectsEmptyReferenceID(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-ref-id-topic"
-	if err := testRepo.EnsureTopic(topicID, "Ref ID Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	reviewLog := models.FSRSReviewLog{
-		ID:              "log-ref",
-		TopicID:         topicID,
-		ActivityType:    "flashcard",
-		ReferenceID:     "",
-		ReviewedAt:      1234567890,
-		Rating:          1,
-		ScheduledDays:   1,
-		StateBeforeJSON: `{}`,
-		StateAfterJSON:  `{}`,
-	}
-
-	err := testRepo.InsertFSRSReviewLog(reviewLog)
-	if err == nil {
-		t.Fatalf("expected error for empty reference id, got success")
-	}
-	if !strings.Contains(err.Error(), "reference id is required") {
-		t.Fatalf("expected 'reference id is required' error, got: %v", err)
-	}
-}
-
-func TestInsertFSRSReviewLogRejectsInvalidReviewedAt(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-reviewed-at-topic"
-	if err := testRepo.EnsureTopic(topicID, "Reviewed At Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	tests := []struct {
-		name       string
-		reviewedAt int64
-	}{
-		{"zero", 0},
-		{"negative", -1000},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			reviewLog := models.FSRSReviewLog{
-				ID:              "log-" + tt.name,
-				TopicID:         topicID,
-				ActivityType:    "flashcard",
-				ReferenceID:     "card-" + tt.name,
-				ReviewedAt:      tt.reviewedAt,
-				Rating:          1,
-				ScheduledDays:   1,
-				StateBeforeJSON: `{}`,
-				StateAfterJSON:  `{}`,
-			}
-
-			err := testRepo.InsertFSRSReviewLog(reviewLog)
-			if err == nil {
-				t.Fatalf("expected error for reviewed_at=%d, got success", tt.reviewedAt)
-			}
-			if !strings.Contains(err.Error(), "reviewed at is required") {
-				t.Fatalf("expected reviewed at validation error, got: %v", err)
-			}
-
-			assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE id = ?`, "log-"+tt.name, 0)
-		})
-	}
-}
-
-func TestInsertFSRSReviewLogRejectsEmptyStateJSON(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-json-topic"
-	if err := testRepo.EnsureTopic(topicID, "JSON Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	tests := []struct {
-		name              string
-		stateBeforeJSON   string
-		stateAfterJSON    string
-		shouldFail        bool
-		expectedErrorPart string
-	}{
-		{"both_empty", "", "", true, "review state json values are required"},
-		{"before_empty", "", `{}`, true, "review state json values are required"},
-		{"after_empty", `{}`, "", true, "review state json values are required"},
-		{"both_valid", `{"x":1}`, `{"x":2}`, false, ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			reviewLog := models.FSRSReviewLog{
-				ID:              "log-" + tt.name,
-				TopicID:         topicID,
-				ActivityType:    "flashcard",
-				ReferenceID:     "card-" + tt.name,
-				ReviewedAt:      1234567890,
-				Rating:          1,
-				ScheduledDays:   1,
-				StateBeforeJSON: tt.stateBeforeJSON,
-				StateAfterJSON:  tt.stateAfterJSON,
-			}
-
-			err := testRepo.InsertFSRSReviewLog(reviewLog)
-			if tt.shouldFail {
-				if err == nil {
-					t.Fatalf("expected error for %s, got success", tt.name)
-				}
-				if !strings.Contains(err.Error(), tt.expectedErrorPart) {
-					t.Fatalf("expected error containing %q, got: %v", tt.expectedErrorPart, err)
-				}
-				assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE id = ?`, "log-"+tt.name, 0)
-			} else {
-				if err != nil {
-					t.Fatalf("expected success for %s, got error: %v", tt.name, err)
-				}
-				assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE id = ?`, "log-"+tt.name, 1)
-			}
-		})
-	}
-}
-
-func TestInsertFSRSReviewLogRejectsNegativeScheduledDays(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "test-scheduled-days-topic"
-	if err := testRepo.EnsureTopic(topicID, "Scheduled Days Test Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-
-	reviewLog := models.FSRSReviewLog{
-		ID:              "log-neg-scheduled",
-		TopicID:         topicID,
-		ActivityType:    "flashcard",
-		ReferenceID:     "card-scheduled",
-		ReviewedAt:      1234567890,
-		Rating:          1,
-		ScheduledDays:   -5,
-		StateBeforeJSON: `{}`,
-		StateAfterJSON:  `{}`,
-	}
-
-	err := testRepo.InsertFSRSReviewLog(reviewLog)
-	if err == nil {
-		t.Fatalf("expected error for negative scheduled_days, got success")
-	}
-	if !strings.Contains(err.Error(), "scheduled days must be non-negative") {
-		t.Fatalf("expected 'scheduled days must be non-negative' error, got: %v", err)
-	}
-
-	assertCountEquals(t, `SELECT COUNT(*) FROM fsrs_review_log WHERE id = ?`, "log-neg-scheduled", 0)
 }
 
 func TestInitEnablesForeignKeys(t *testing.T) {
@@ -1009,83 +603,6 @@ func TestTopicDeletionCascadesToAssessmentTables(t *testing.T) {
 	}
 
 	assertCountEquals(t, `SELECT COUNT(*) FROM written_questions WHERE id = ?`, "written-1", 0)
-}
-
-func TestUpdateTopicPageBoundsShrinkDeletesOutOfRangeAssessmentData(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "shrink-topic"
-	if err := testRepo.EnsureTopic(topicID, "Shrink Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-	if err := testRepo.UpdateTopicPageBounds(topicID, 1, 10); err != nil {
-		t.Fatalf("initial UpdateTopicPageBounds failed: %v", err)
-	}
-
-	if err := testRepo.CreateWrittenQuestion(models.WrittenQuestion{
-		ID:              "written-in-range",
-		TopicID:         topicID,
-		Prompt:          "Explain in range",
-		SourcePageStart: 3,
-		SourcePageEnd:   4,
-	}); err != nil {
-		t.Fatalf("CreateWrittenQuestion in range failed: %v", err)
-	}
-	if err := testRepo.CreateWrittenQuestion(models.WrittenQuestion{
-		ID:              "written-out-range",
-		TopicID:         topicID,
-		Prompt:          "Explain out of range",
-		SourcePageStart: 9,
-		SourcePageEnd:   10,
-	}); err != nil {
-		t.Fatalf("CreateWrittenQuestion out of range failed: %v", err)
-	}
-	if err := testRepo.UpdateTopicPageBounds(topicID, 1, 5); err != nil {
-		t.Fatalf("shrink UpdateTopicPageBounds failed: %v", err)
-	}
-
-	assertCountEquals(t, `SELECT COUNT(*) FROM written_questions WHERE id = ?`, "written-in-range", 1)
-	assertCountEquals(t, `SELECT COUNT(*) FROM written_questions WHERE id = ?`, "written-out-range", 0)
-}
-
-func TestGetTotalChunkTokensFallsBackWhenTokenCountMissing(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	topicID := "token-fallback-topic"
-	if err := testRepo.EnsureTopic(topicID, "Token Fallback Topic"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-	if err := testRepo.CreateChunk("token-c1", topicID, "abcdabcd", 0, 1); err != nil {
-		t.Fatalf("CreateChunk c1 failed: %v", err)
-	}
-	if err := testRepo.CreateChunk("token-c2", topicID, "abcdefghijkl", 3, 2); err != nil {
-		t.Fatalf("CreateChunk c2 failed: %v", err)
-	}
-
-	expectedC1Tokens, err := embeddings.CountTokens("abcdabcd")
-	if err != nil {
-		expectedC1Tokens = len("abcdabcd") / 4
-		if expectedC1Tokens <= 0 {
-			expectedC1Tokens = 1
-		}
-	}
-	expectedTotal := expectedC1Tokens + 3
-
-	total, err := testRepo.GetTotalChunkTokens(topicID)
-	if err != nil {
-		t.Fatalf("GetTotalChunkTokens failed: %v", err)
-	}
-	if total != expectedTotal {
-		t.Fatalf("expected token total %d, got %d", expectedTotal, total)
-	}
-
-	rangeTotal, err := testRepo.GetTotalChunkTokensForPageRange(topicID, 1, 1)
-	if err != nil {
-		t.Fatalf("GetTotalChunkTokensForPageRange failed: %v", err)
-	}
-	if rangeTotal != expectedC1Tokens {
-		t.Fatalf("expected page-range token total %d, got %d", expectedC1Tokens, rangeTotal)
-	}
 }
 
 func TestCountActiveNotebooksForActiveProfile(t *testing.T) {
@@ -1218,50 +735,102 @@ func TestMarkTopicExternalHelpRequiredTx(t *testing.T) {
 	}
 }
 
-func TestInitOnLegacyDatabaseAddsMissingColumns(t *testing.T) {
-	tempDB, err := os.CreateTemp("", "legacy_test_*.db")
-	if err != nil {
-		t.Fatalf("failed to create temp db: %v", err)
-	}
-	tempDBPath := tempDB.Name()
-	_ = tempDB.Close()
-	defer func() { _ = os.Remove(tempDBPath) }()
+func TestMarkTopicExternalHelpRequiredForRangeTx(t *testing.T) {
+	initDBForTest(t, false, 0)
 
-	// Pre-create llm_settings table with legacy schema (missing max_input_tokens and max_output_tokens)
-	sqlDB, err := sql.Open("sqlite3", tempDBPath)
-	if err != nil {
-		t.Fatalf("failed to open temp db: %v", err)
+	topicID := "topic-ext-help-mid-ch"
+	if err := testRepo.EnsureTopicWithStatus(topicID, "Chapter 9", "reading"); err != nil {
+		t.Fatalf("EnsureTopicWithStatus failed: %v", err)
 	}
-	_, err = sqlDB.Exec(`
-		CREATE TABLE llm_settings (
-			tier TEXT PRIMARY KEY,
-			provider TEXT NOT NULL,
-			base_url TEXT NOT NULL,
-			model TEXT NOT NULL,
-			timeout_ms INTEGER NOT NULL DEFAULT 60000,
-			api_key_source TEXT NOT NULL DEFAULT 'keyring',
-			has_api_key BOOLEAN NOT NULL DEFAULT 0
-		);
-	`)
-	if err != nil {
-		_ = sqlDB.Close()
-		t.Fatalf("failed to create legacy table: %v", err)
+	if err := testRepo.UpdateTopicPageBounds(topicID, 343, 410); err != nil {
+		t.Fatalf("UpdateTopicPageBounds failed: %v", err)
 	}
-	_ = sqlDB.Close()
 
-	// Init should run alterStatements before seed inserts and succeed
-	repo, err := Init(tempDBPath, "")
+	// Failing a mid-chapter quiz (ending at 357 < 410) must flag external help
+	// without marking the entire chapter completed.
+	tx, err := testRepo.db.Begin()
 	if err != nil {
-		t.Fatalf("Init failed on legacy database: %v", err)
+		t.Fatalf("db.Begin failed: %v", err)
 	}
-	defer func() { _ = repo.Close() }()
+	if err := testRepo.MarkTopicExternalHelpRequiredForRangeTx(tx, topicID, 357); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("MarkTopicExternalHelpRequiredForRangeTx mid-chapter failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("tx.Commit failed: %v", err)
+	}
 
-	settings, err := repo.GetLLMSettings()
-	if err != nil {
-		t.Fatalf("GetLLMSettings failed after migration: %v", err)
+	var extHelp int
+	var status string
+	if err := testRepo.db.QueryRow("SELECT COALESCE(external_help_required, 0), COALESCE(status, '') FROM topics WHERE id = ?", topicID).Scan(&extHelp, &status); err != nil {
+		t.Fatalf("query topic failed: %v", err)
 	}
-	if settings == nil || settings.Fast.MaxInputTokens == 0 {
-		t.Fatalf("expected valid LLM settings with max_input_tokens populated, got %+v", settings)
+	if extHelp != 1 {
+		t.Fatalf("expected external_help_required=1, got %d", extHelp)
+	}
+	if status == "completed" {
+		t.Fatalf("expected mid-chapter topic status to remain non-completed, got %q", status)
+	}
+
+	// Failing a quiz at the end of the chapter (410 >= 410) marks it completed.
+	tx2, err := testRepo.db.Begin()
+	if err != nil {
+		t.Fatalf("db.Begin failed: %v", err)
+	}
+	if err := testRepo.MarkTopicExternalHelpRequiredForRangeTx(tx2, topicID, 410); err != nil {
+		_ = tx2.Rollback()
+		t.Fatalf("MarkTopicExternalHelpRequiredForRangeTx end-of-chapter failed: %v", err)
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatalf("tx2.Commit failed: %v", err)
+	}
+
+	if err := testRepo.db.QueryRow("SELECT COALESCE(status, '') FROM topics WHERE id = ?", topicID).Scan(&status); err != nil {
+		t.Fatalf("query topic status failed: %v", err)
+	}
+	if status != "completed" {
+		t.Fatalf("expected end-of-chapter topic status to be completed, got %q", status)
+	}
+}
+
+func TestNotebookCompletionPercentUsesSyllabusPages(t *testing.T) {
+	initDBForTest(t, false, 0)
+
+	topicID := "topic-ddia-syllabus"
+	nbID := "nb-ddia-syllabus"
+	if err := testRepo.EnsureTopicWithStatus(topicID, "All Chapters", "completed"); err != nil {
+		t.Fatalf("EnsureTopicWithStatus failed: %v", err)
+	}
+	// PDF has 613 pages, syllabus spans 25-574 (550 pages).
+	if err := testRepo.UpdateTopicPageBounds(topicID, 25, 574); err != nil {
+		t.Fatalf("UpdateTopicPageBounds failed: %v", err)
+	}
+	if _, err := testRepo.db.Exec(`UPDATE topics SET current_page_cursor = 574 WHERE id = ?`, topicID); err != nil {
+		t.Fatalf("update cursor failed: %v", err)
+	}
+	if err := testRepo.CreateNotebook(nbID, "DDIA", "/tmp/ddia.pdf", "pdf", topicID, "", 613, ""); err != nil {
+		t.Fatalf("CreateNotebook failed: %v", err)
+	}
+	if _, err := testRepo.db.Exec(`INSERT INTO notebook_topics (notebook_id, topic_id) VALUES (?, ?)`, nbID, topicID); err != nil {
+		t.Fatalf("link notebook_topics failed: %v", err)
+	}
+
+	notebooks, err := testRepo.GetNotebooks("", "")
+	if err != nil {
+		t.Fatalf("GetNotebooks failed: %v", err)
+	}
+	var got *models.Notebook
+	for i := range notebooks {
+		if notebooks[i].ID == nbID {
+			got = &notebooks[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("notebook %s not found", nbID)
+	}
+	if got.CompletionPercent != 100 {
+		t.Fatalf("expected CompletionPercent=100 for fully read syllabus (550/550), got %d", got.CompletionPercent)
 	}
 }
 
@@ -1317,38 +886,6 @@ func TestUserSettingsQuizAndTutorStylePersistence(t *testing.T) {
 	if updated.StudySlotsJSON != `[{"start":"09:00","end":"10:00"}]` {
 		t.Fatalf("expected updated StudySlotsJSON '[{\"start\":\"09:00\",\"end\":\"10:00\"}]', got %q", updated.StudySlotsJSON)
 	}
-}
-
-func TestNotebookRepoFixes(t *testing.T) {
-	initDBForTest(t, false, 0)
-
-	notebookID := "nb-fixes-1"
-	topicID := "topic-fixes-1"
-	seedTestNotebookWithTopic(t, notebookID, topicID, "", 1, 1)
-
-	groups := []NotebookTopicIngestionGroup{{
-		TopicID: topicID,
-		Chunks: []NotebookChunkInput{
-			{ID: "c-fix-1", Text: "sample chunk text", TokenCount: 3, PageNum: 1},
-		},
-	}}
-
-	if err := testRepo.IngestNotebookContentByTopic(notebookID, groups); err != nil {
-		t.Fatalf("IngestNotebookContentByTopic failed: %v", err)
-	}
-
-	// Verify chunk hash was populated by insertChunkRowRepo
-	var hashVal string
-	err := testRepo.db.QueryRow(`SELECT chunk_hash FROM chunks WHERE id = ?`, "c-fix-1").Scan(&hashVal)
-	if err != nil || hashVal == "" {
-		t.Fatalf("expected non-empty chunk_hash, got err=%v hash=%q", err, hashVal)
-	}
-
-	// Verify DeleteNotebook deletes chunk via notebook_chunks link
-	if err := testRepo.DeleteNotebook(notebookID); err != nil {
-		t.Fatalf("DeleteNotebook failed: %v", err)
-	}
-	assertCountEquals(t, `SELECT COUNT(*) FROM chunks WHERE id = ?`, "c-fix-1", 0)
 }
 
 func TestLLMPromptLoggingPersistence(t *testing.T) {

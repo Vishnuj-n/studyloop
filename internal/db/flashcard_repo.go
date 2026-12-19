@@ -235,6 +235,50 @@ func (r *Repository) CountFlashcardsForTopic(topicID string) (int, error) {
 	return count, err
 }
 
+// GetFlashcardsForTopicByPageRange returns non-suspended flashcards for a topic whose source chunk falls in [startPage, endPage].
+func (r *Repository) GetFlashcardsForTopicByPageRange(topicID string, startPage, endPage int) ([]models.Flashcard, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return nil, fmt.Errorf("topic id is required")
+	}
+	if startPage <= 0 || endPage < startPage {
+		return nil, fmt.Errorf("invalid page range: start=%d end=%d", startPage, endPage)
+	}
+
+	rows, err := r.db.Query(`
+		SELECT c.id, c.topic_id, COALESCE(c.source_chunk_id, ''), c.prompt, c.answer, COALESCE(c.due_at, 0), c.suspended
+		FROM fsrs_cards c
+		JOIN chunks ch ON ch.id = c.source_chunk_id
+		WHERE c.topic_id = ? AND c.suspended = 0 AND ch.page_num BETWEEN ? AND ?
+		ORDER BY
+			CASE WHEN c.due_at IS NULL THEN 1 ELSE 0 END,
+			c.due_at ASC,
+			c.created_at ASC,
+			c.id ASC
+	`, topicID, startPage, endPage)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = rows.Close()
+	}()
+
+	cards := make([]models.Flashcard, 0)
+	for rows.Next() {
+		var card models.Flashcard
+		var suspended bool
+		if err := rows.Scan(&card.ID, &card.TopicID, &card.SourceChunkID, &card.Prompt, &card.Answer, &card.DueAt, &suspended); err != nil {
+			return nil, err
+		}
+		card.Suspended = suspended
+		cards = append(cards, card)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return cards, nil
+}
+
 // GetOrCreateFlashcardsForTopic atomically fetches existing non-suspended flashcards or creates new ones.
 func (r *Repository) GetOrCreateFlashcardsForTopic(topicID string, cardsIfNotExist []models.Flashcard, statesIfNotExist map[string]models.FlashcardState) ([]models.Flashcard, bool, error) {
 	var cards []models.Flashcard
@@ -251,6 +295,8 @@ func (r *Repository) GetOrCreateFlashcardsForTopic(topicID string, cardsIfNotExi
 }
 
 // GetOrCreateFlashcardsForTopicTx fetches existing non-suspended flashcards or creates new ones inside a transaction.
+// When incoming cards specify source_chunk_id values, deduplication is scoped to those source chunks so that
+// later reading sessions within the same topic keep their newly generated cards instead of discarding them.
 func (r *Repository) GetOrCreateFlashcardsForTopicTx(tx *sql.Tx, topicID string, cardsIfNotExist []models.Flashcard, statesIfNotExist map[string]models.FlashcardState) ([]models.Flashcard, bool, error) {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" {
@@ -269,6 +315,107 @@ func (r *Repository) GetOrCreateFlashcardsForTopicTx(tx *sql.Tx, topicID string,
 		return nil, false, err
 	}
 
+	chunkIDSet := make(map[string]struct{}, len(normalizedCards))
+	chunkIDs := make([]string, 0, len(normalizedCards))
+	for _, card := range normalizedCards {
+		if card.SourceChunkID == "" {
+			continue
+		}
+		if _, seen := chunkIDSet[card.SourceChunkID]; !seen {
+			chunkIDSet[card.SourceChunkID] = struct{}{}
+			chunkIDs = append(chunkIDs, card.SourceChunkID)
+		}
+	}
+
+	// Chunk-scoped path: only treat cards from the same source_chunk_id as already existing.
+	if len(chunkIDs) > 0 {
+		placeholders := make([]string, len(chunkIDs))
+		args := make([]interface{}, 0, len(chunkIDs)+1)
+		args = append(args, topicID)
+		for i, id := range chunkIDs {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		inClause := strings.Join(placeholders, ",")
+
+		existingChunkRows, err := tx.Query(fmt.Sprintf(`
+			SELECT DISTINCT source_chunk_id
+			FROM fsrs_cards
+			WHERE topic_id = ? AND suspended = 0 AND source_chunk_id IN (%s)
+		`, inClause), args...)
+		if err != nil {
+			return nil, false, err
+		}
+		existingChunkIDs := make(map[string]struct{})
+		for existingChunkRows.Next() {
+			var chunkID string
+			if err := existingChunkRows.Scan(&chunkID); err != nil {
+				_ = existingChunkRows.Close()
+				return nil, false, err
+			}
+			existingChunkIDs[chunkID] = struct{}{}
+		}
+		if err := existingChunkRows.Err(); err != nil {
+			_ = existingChunkRows.Close()
+			return nil, false, err
+		}
+		_ = existingChunkRows.Close()
+
+		insertedAny := false
+		for _, card := range normalizedCards {
+			if card.SourceChunkID != "" {
+				if _, alreadyExists := existingChunkIDs[card.SourceChunkID]; alreadyExists {
+					continue
+				}
+			}
+			stateJSON, marshalErr := json.Marshal(statesIfNotExist[card.ID])
+			if marshalErr != nil {
+				return nil, false, fmt.Errorf("failed to encode flashcard state for %s: %w", card.ID, marshalErr)
+			}
+			_, execErr := tx.Exec(`
+				INSERT OR IGNORE INTO fsrs_cards (id, topic_id, source_chunk_id, prompt, answer, state_json, due_at, suspended)
+				VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)
+			`, card.ID, card.TopicID, card.SourceChunkID, card.Prompt, card.Answer, string(stateJSON), card.DueAt, boolToInt(card.Suspended))
+			if execErr != nil {
+				return nil, false, execErr
+			}
+			insertedAny = true
+		}
+
+		rows, err := tx.Query(fmt.Sprintf(`
+			SELECT id, topic_id, COALESCE(source_chunk_id, ''), prompt, answer, COALESCE(due_at, 0), suspended
+			FROM fsrs_cards
+			WHERE topic_id = ? AND suspended = 0 AND source_chunk_id IN (%s)
+			ORDER BY
+				CASE WHEN due_at IS NULL THEN 1 ELSE 0 END,
+				due_at ASC,
+				created_at ASC,
+				id ASC
+		`, inClause), args...)
+		if err != nil {
+			return nil, false, err
+		}
+		defer func() {
+			_ = rows.Close()
+		}()
+
+		cards := make([]models.Flashcard, 0)
+		for rows.Next() {
+			var card models.Flashcard
+			var suspended bool
+			if err := rows.Scan(&card.ID, &card.TopicID, &card.SourceChunkID, &card.Prompt, &card.Answer, &card.DueAt, &suspended); err != nil {
+				return nil, false, err
+			}
+			card.Suspended = suspended
+			cards = append(cards, card)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, false, err
+		}
+		return cards, !insertedAny, nil
+	}
+
+	// Non-chunk-scoped path (e.g., standalone Anki imports without source_chunk_id).
 	var count int
 	err = tx.QueryRow(`SELECT COUNT(*) FROM fsrs_cards WHERE topic_id = ? AND suspended = 0`, topicID).Scan(&count)
 	if err != nil {

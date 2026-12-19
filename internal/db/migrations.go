@@ -51,7 +51,7 @@ var alterStatements = []struct {
 	{"user_settings", "notes_detail_level", "ALTER TABLE user_settings ADD COLUMN notes_detail_level TEXT NOT NULL DEFAULT 'briefing'"},
 	{"user_settings", "notes_model_tier", "ALTER TABLE user_settings ADD COLUMN notes_model_tier TEXT NOT NULL DEFAULT 'fast'"},
 	{"user_settings", "show_recap_before_reading", "ALTER TABLE user_settings ADD COLUMN show_recap_before_reading BOOLEAN DEFAULT 1"},
-	{"user_settings", "quiz_synthesis_mode", "ALTER TABLE user_settings ADD COLUMN quiz_synthesis_mode TEXT NOT NULL DEFAULT 'feynman'"},
+	{"user_settings", "quiz_synthesis_mode", "ALTER TABLE user_settings ADD COLUMN quiz_synthesis_mode TEXT NOT NULL DEFAULT 'quiz_only'"},
 	{"user_settings", "rate_limit_strategy", "ALTER TABLE user_settings ADD COLUMN rate_limit_strategy TEXT NOT NULL DEFAULT 'STANDARD'"},
 	{"user_settings", "extension_settings", "ALTER TABLE user_settings ADD COLUMN extension_settings TEXT DEFAULT '{}'"},
 	{"user_settings", "session_cache_json", "ALTER TABLE user_settings ADD COLUMN session_cache_json TEXT DEFAULT ''"},
@@ -377,6 +377,14 @@ func seedDefaults(tx *sql.Tx) error {
 				}
 			}
 		}
+	}
+
+	// Normalize legacy quiz_synthesis_mode values onto the two mutually exclusive recall modes.
+	if _, err := tx.Exec(`UPDATE user_settings SET quiz_synthesis_mode = 'examiner_only' WHERE lower(trim(quiz_synthesis_mode)) = 'feynman_only'`); err != nil {
+		return fmt.Errorf("failed to migrate legacy feynman_only mode: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE user_settings SET quiz_synthesis_mode = 'quiz_only' WHERE lower(trim(quiz_synthesis_mode)) NOT IN ('quiz_only', 'examiner_only')`); err != nil {
+		return fmt.Errorf("failed to migrate legacy quiz_synthesis_mode values: %w", err)
 	}
 
 	return nil

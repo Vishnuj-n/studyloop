@@ -105,3 +105,27 @@ func (r *Repository) SaveWrittenAnswerTx(tx *sql.Tx, answer models.WrittenAnswer
 	}
 	return r.saveWrittenAnswerRepoTx(tx, answer)
 }
+
+// GetLatestWrittenAnswerByQuestionID returns the most recently persisted graded answer for a written question.
+func (r *Repository) GetLatestWrittenAnswerByQuestionID(questionID string) (*models.WrittenAnswer, error) {
+	questionID = strings.TrimSpace(questionID)
+	if questionID == "" {
+		return nil, fmt.Errorf("question id is required")
+	}
+
+	var answer models.WrittenAnswer
+	err := r.db.QueryRow(`
+		SELECT written_question_id, user_answer, score, COALESCE(feedback, ''), COALESCE(source_heading, '')
+		FROM written_user_answers
+		WHERE written_question_id = ?
+		ORDER BY created_at DESC, rowid DESC
+		LIMIT 1
+	`, questionID).Scan(&answer.QuestionID, &answer.UserAnswer, &answer.Score, &answer.Feedback, &answer.SourceHeading)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &answer, nil
+}

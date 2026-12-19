@@ -880,12 +880,14 @@ func (s *StudyService) triggerSocraticRescueHandoffTx(
 
 
 
-	// Safety transaction: Delete FSRS cards to protect purity from rote clutter
-
-	if err := s.repo.DeleteFSRSCardsByTopicIDTx(tx, task.TopicID); err != nil {
-
-		utils.Warnf("[SOCRATIC_RESCUE] failed to clean up FSRS cards topicID=%s: %v — continuing with socratic rescue creation", task.TopicID, err)
-
+	// Safety transaction: Delete only FSRS cards within the failed task's page range
+	// to protect purity from rote clutter without wiping other reading sessions.
+	if task.StartPage > 0 && task.EndPage >= task.StartPage {
+		if err := s.repo.DeleteFSRSCardsByPageRangeTx(tx, task.TopicID, task.StartPage, task.EndPage); err != nil {
+			utils.Warnf("[SOCRATIC_RESCUE] failed to clean up FSRS cards topicID=%s pages=%d-%d: %v — continuing with socratic rescue creation", task.TopicID, task.StartPage, task.EndPage, err)
+		}
+	} else {
+		utils.Warnf("[SOCRATIC_RESCUE] skipping FSRS card cleanup topicID=%s taskID=%s: no valid page range (%d-%d)", task.TopicID, task.ID, task.StartPage, task.EndPage)
 	}
 
 
@@ -1082,7 +1084,7 @@ func (s *StudyService) planRemediation(
 
 
 
-		if err := s.repo.MarkTopicExternalHelpRequiredTx(tx, task.TopicID); err != nil {
+		if err := s.repo.MarkTopicExternalHelpRequiredForRangeTx(tx, task.TopicID, task.EndPage); err != nil {
 
 			return outcome, fmt.Errorf("failed to mark topic as requiring external help: %w", err)
 
@@ -1410,16 +1412,16 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 
 	}
 
-	if len(payload.Questions) == 0 && payload.Mode != "feynman_only" {
+	if len(payload.Questions) == 0 && payload.Mode != "examiner_only" {
 
 		return models.QuizResult{}, fmt.Errorf("quiz contains no questions")
 
 	}
 
 	scoreRes := calculateQuizScore(payload.Questions, answers, payload.PassingScore)
-	if payload.Mode == "feynman_only" {
-		scoreRes.score = 100
-		scoreRes.passed = true
+	if payload.Mode == "examiner_only" {
+		// Examiner-only tasks are graded strictly by Examiner (no default-pass 100 hack).
+		return models.QuizResult{}, fmt.Errorf("examiner_only tasks must be completed via Examiner")
 	}
 
 
@@ -1458,12 +1460,7 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 		}
 	}
 
-	if payload.Mode == "feynman_only" && reflectionFeedback != nil {
-		if strings.EqualFold(strings.TrimSpace(reflectionFeedback.Calibration), "Misaligned / Needs Review") {
-			scoreRes.score = 0
-			scoreRes.passed = false
-		}
-	}
+
 
 
 

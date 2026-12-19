@@ -162,7 +162,7 @@ func InitSchema(tx *sql.Tx) error {
 			notes_detail_level TEXT NOT NULL DEFAULT 'briefing',
 			notes_model_tier TEXT NOT NULL DEFAULT 'fast',
 			show_recap_before_reading BOOLEAN DEFAULT 1,
-			quiz_synthesis_mode TEXT NOT NULL DEFAULT 'feynman',
+			quiz_synthesis_mode TEXT NOT NULL DEFAULT 'quiz_only',
 			rate_limit_strategy TEXT NOT NULL DEFAULT 'STANDARD',
 			extension_settings TEXT DEFAULT '{}',
 			session_cache_json TEXT DEFAULT '',

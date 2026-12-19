@@ -19,6 +19,7 @@ vi.mock('../services/appApi', () => ({
 }))
 
 const pushMock = vi.fn()
+const replaceMock = vi.fn()
 
 // Mock vue-router hooks
 vi.mock('vue-router', () => ({
@@ -27,6 +28,7 @@ vi.mock('vue-router', () => ({
   }),
   useRouter: () => ({
     push: pushMock,
+    replace: replaceMock,
   }),
 }))
 
@@ -217,106 +219,53 @@ describe('Quiz.vue Integration & State', () => {
     })
   })
 
-  it('renders Teach-Back Check title, switches prompts, persists and clears draft in feynman_only mode', async () => {
-    routeQuery.value = { taskId: 'task-feynman-1' }
-    localStorage.setItem('feynman_draft_task-feynman-1', 'Saved draft explanation')
+  it('redirects to /examiner when task payload mode is examiner_only', async () => {
+    routeQuery.value = { taskId: 'task-examiner-1' }
 
     appApi.getNotebooks.mockResolvedValue([])
-    appApi.getUserSettings.mockResolvedValue({ quiz_synthesis_mode: 'viva' })
+    appApi.getUserSettings.mockResolvedValue({ quiz_synthesis_mode: 'examiner_only' })
     appApi.activateTask.mockResolvedValue({ error: null })
     appApi.getTask.mockResolvedValue({
       task: {
-        id: 'task-feynman-1',
+        id: 'task-examiner-1',
         task_type: 'QUIZ',
-        start_page: 1,
-        end_page: 5,
+        notebook_id: 'nb-42',
+        start_page: 3,
+        end_page: 7,
         payload_json: JSON.stringify({
-          mode: 'feynman_only',
+          mode: 'examiner_only',
           questions: [],
           passing_score: 70,
         }),
       },
     })
 
-    const wrapper = mount(Quiz)
+    mount(Quiz)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Teach-Back Check')
-    expect(wrapper.text()).toContain(
-      "Assume you're teaching me this section from scratch—explain how it works in your own words."
-    )
-
-    const textarea = wrapper.find('.feynman-textarea')
-    expect(textarea.exists()).toBe(true)
-    expect(textarea.element.value).toBe('Saved draft explanation')
-
-    // Switch prompt updates displayed prompt
-    const switchBtn = wrapper.find('.switch-prompt-btn')
-    expect(switchBtn.exists()).toBe(true)
-    await switchBtn.trigger('click')
-    expect(wrapper.text()).not.toContain(
-      "Assume you're teaching me this section from scratch—explain how it works in your own words."
-    )
-
-    // Clearing input shows feynman_only footer hint and updates localStorage draft
-    await textarea.setValue('')
-    expect(wrapper.find('.footer-hint').text()).toBe('Explain the section in your own words to submit.')
-    expect(wrapper.find('#quiz-submit-btn').element.disabled).toBe(true)
-    expect(localStorage.getItem('feynman_draft_task-feynman-1')).toBe('')
-
-    // Entering new text saves draft and enables submit
-    await textarea.setValue('Updated explanation of the core mechanism.')
-    expect(localStorage.getItem('feynman_draft_task-feynman-1')).toBe(
-      'Updated explanation of the core mechanism.'
-    )
-    expect(wrapper.find('#quiz-submit-btn').element.disabled).toBe(false)
-
-    // Submitting clears draft and hides % score line in results
-    appApi.submitQuizAttempt.mockResolvedValue({
-      result: {
-        task_id: 'task-feynman-1',
-        score: 100,
-        passed: true,
-        passing_score: 70,
-        feedback: 'Strong work.',
-        reflection_text: 'Updated explanation of the core mechanism.',
-        reflection_feedback: {
-          calibration: 'Solid Understanding',
-          strengths: ['Clear explanation'],
-          gaps: [],
-          summary: 'Accurate mental model.',
-        },
+    expect(replaceMock).toHaveBeenCalledWith({
+      path: '/examiner',
+      query: {
+        notebookID: 'nb-42',
+        startPage: 3,
+        endPage: 7,
+        quizTaskId: 'task-examiner-1',
+        autoGenerate: 'true',
       },
     })
-
-    await wrapper.find('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(appApi.submitQuizAttempt).toHaveBeenCalledWith(
-      'task-feynman-1',
-      [],
-      'Updated explanation of the core mechanism.'
-    )
-    expect(localStorage.getItem('feynman_draft_task-feynman-1')).toBeNull()
-    expect(wrapper.find('.result-panel').exists()).toBe(true)
-    expect(wrapper.find('.result-panel__score').exists()).toBe(false)
-    expect(wrapper.find('.result-panel__analysis-action').exists()).toBe(false)
-    expect(wrapper.find('.viva-challenge-card').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Passed')
-    expect(wrapper.text()).toContain('Solid Understanding')
   })
 
   it('shows friendly finished notice instead of form when revisiting COMPLETED or FAILED task', async () => {
     routeQuery.value = { taskId: 'task-finished-1' }
     appApi.getNotebooks.mockResolvedValue([])
-    appApi.getUserSettings.mockResolvedValue({ quiz_synthesis_mode: 'viva' })
+    appApi.getUserSettings.mockResolvedValue({ quiz_synthesis_mode: 'quiz_only' })
     appApi.activateTask.mockResolvedValue({ error: 'ErrTaskNotPending' })
     appApi.getTask.mockResolvedValue({
       task: {
         id: 'task-finished-1',
         task_type: 'QUIZ',
         status: 'FAILED',
-        payload_json: JSON.stringify({ mode: 'feynman_only', questions: [] }),
+        payload_json: JSON.stringify({ mode: 'quiz_only', questions: [] }),
       },
     })
 
@@ -325,6 +274,6 @@ describe('Quiz.vue Integration & State', () => {
 
     expect(wrapper.find('.state-panel--error').exists()).toBe(true)
     expect(wrapper.text()).toContain('This assessment is already finished — return to Dashboard.')
-    expect(wrapper.find('.feynman-textarea').exists()).toBe(false)
+    expect(wrapper.find('.quiz-form').exists()).toBe(false)
   })
 })

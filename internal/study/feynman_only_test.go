@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"ai-tutor/internal/db"
@@ -27,132 +28,14 @@ func setupFeynmanOnlyTestEnv(t *testing.T, llm LLMProvider) (*db.Repository, *St
 	return repo, svc
 }
 
-func seedFeynmanOnlyQuizTask(t *testing.T, repo *db.Repository, nbID, topicID, taskID string) {
-	t.Helper()
-	if err := repo.EnsureTopic(topicID, topicID+" Title"); err != nil {
-		t.Fatalf("EnsureTopic failed: %v", err)
-	}
-	if err := repo.CreateNotebook(nbID, nbID+" Name", "/tmp/"+nbID+".pdf", "pdf", topicID, "", 12, ""); err != nil {
-		t.Fatalf("CreateNotebook failed: %v", err)
-	}
-	if err := repo.SetNotebookQuizSynthesisMode(nbID, "feynman_only"); err != nil {
-		t.Fatalf("SetNotebookQuizSynthesisMode failed: %v", err)
-	}
-
-	payloadBytes, err := json.Marshal(models.QuizTaskPayload{
-		Mode:         "feynman_only",
-		Questions:    []models.QuizTaskQuestion{},
-		PassingScore: 70,
-	})
-	if err != nil {
-		t.Fatalf("marshal payload failed: %v", err)
-	}
-
-	if err := repo.InsertStudyTask(models.StudyQueueTask{
-		ID:          taskID,
-		NotebookID:  nbID,
-		TopicID:     topicID,
-		TaskType:    models.StudyTaskTypeQuiz,
-		Status:      models.StudyTaskStatusActive,
-		Priority:    0,
-		PayloadJSON: string(payloadBytes),
-		StartPage:   1,
-		EndPage:     4,
-	}); err != nil {
-		t.Fatalf("InsertStudyTask failed: %v", err)
-	}
-}
-
-func TestSubmitQuizAttempt_FeynmanOnlyCalibrations(t *testing.T) {
-	tests := []struct {
-		name        string
-		calibration string
-		wantPassed  bool
-		wantScore   int
-	}{
-		{
-			name:        "solid understanding passes",
-			calibration: "Solid Understanding",
-			wantPassed:  true,
-			wantScore:   100,
-		},
-		{
-			name:        "partially clear passes",
-			calibration: "Partially Clear",
-			wantPassed:  true,
-			wantScore:   100,
-		},
-		{
-			name:        "misaligned needs review fails",
-			calibration: "Misaligned / Needs Review",
-			wantPassed:  false,
-			wantScore:   0,
-		},
-	}
-
-	for i, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			feedbackJSON, _ := json.Marshal(models.FeynmanReflectionFeedback{
-				Strengths:   []string{"Point A"},
-				Gaps:        []string{"Gap B"},
-				Calibration: tt.calibration,
-				Summary:     "Summary text",
-			})
-			llm := &dummyLLM{
-				model:  "test-fast",
-				answer: string(feedbackJSON),
-			}
-			repo, svc := setupFeynmanOnlyTestEnv(t, llm)
-			nbID := fmt.Sprintf("nb-cal-%d", i)
-			topicID := fmt.Sprintf("topic-cal-%d", i)
-			taskID := fmt.Sprintf("task-cal-%d", i)
-			seedFeynmanOnlyQuizTask(t, repo, nbID, topicID, taskID)
-
-			res, err := svc.SubmitQuizAttemptWithReflection(taskID, nil, "My own words explanation.")
-			if err != nil {
-				t.Fatalf("SubmitQuizAttemptWithReflection returned error: %v", err)
-			}
-			if res.Passed != tt.wantPassed {
-				t.Errorf("Passed = %v, want %v", res.Passed, tt.wantPassed)
-			}
-			if res.Score != tt.wantScore {
-				t.Errorf("Score = %d, want %d", res.Score, tt.wantScore)
-			}
-			if !tt.wantPassed && res.RereadTaskID == "" && res.SocraticTaskID == "" {
-				t.Errorf("expected remedial follow-up task to be created on failure, got reread=%q socratic=%q", res.RereadTaskID, res.SocraticTaskID)
-			}
-		})
-	}
-}
-
-func TestSubmitQuizAttempt_FeynmanOnlyLLMFailureIsNonBlocking(t *testing.T) {
+func TestTransitionTask_CompleteSocraticRescueExaminerOnly(t *testing.T) {
 	llm := &dummyLLM{
 		model:       "test-fast",
-		errToReturn: fmt.Errorf("network offline"),
+		errToReturn: fmt.Errorf("should not call LLM in examiner_only socratic rescue"),
 	}
 	repo, svc := setupFeynmanOnlyTestEnv(t, llm)
-	seedFeynmanOnlyQuizTask(t, repo, "nb-err", "topic-err", "task-err")
-
-	res, err := svc.SubmitQuizAttemptWithReflection("task-err", nil, "My own words explanation.")
-	if err != nil {
-		t.Fatalf("SubmitQuizAttemptWithReflection returned error: %v", err)
-	}
-	if !res.Passed {
-		t.Errorf("expected Passed=true on evaluation error fallback, got false")
-	}
-	if res.Score != 100 {
-		t.Errorf("expected Score=100 on evaluation error fallback, got %d", res.Score)
-	}
-}
-
-func TestTransitionTask_CompleteSocraticRescueFeynmanOnly(t *testing.T) {
-	llm := &dummyLLM{
-		model:       "test-fast",
-		errToReturn: fmt.Errorf("should not call LLM in feynman_only socratic rescue"),
-	}
-	repo, svc := setupFeynmanOnlyTestEnv(t, llm)
-	nbID := "nb-rescue-feynman"
-	topicID := "topic-rescue-feynman"
+	nbID := "nb-rescue-examiner"
+	topicID := "topic-rescue-examiner"
 	taskID := "task-socratic-1"
 
 	if err := repo.EnsureTopic(topicID, "Rescue Topic"); err != nil {
@@ -161,7 +44,7 @@ func TestTransitionTask_CompleteSocraticRescueFeynmanOnly(t *testing.T) {
 	if err := repo.CreateNotebook(nbID, "Rescue NB", "/tmp/rescue.pdf", "pdf", topicID, "", 10, ""); err != nil {
 		t.Fatalf("CreateNotebook failed: %v", err)
 	}
-	if err := repo.SetNotebookQuizSynthesisMode(nbID, "feynman_only"); err != nil {
+	if err := repo.SetNotebookQuizSynthesisMode(nbID, "examiner_only"); err != nil {
 		t.Fatalf("SetNotebookQuizSynthesisMode failed: %v", err)
 	}
 	if err := repo.InsertStudyTask(models.StudyQueueTask{
@@ -188,7 +71,7 @@ func TestTransitionTask_CompleteSocraticRescueFeynmanOnly(t *testing.T) {
 		t.Fatalf("expected successful transition with NextTaskID, got %+v", res)
 	}
 	if llm.generateCalls != 0 {
-		t.Errorf("expected 0 LLM calls for feynman_only socratic rescue, got %d", llm.generateCalls)
+		t.Errorf("expected 0 LLM calls for examiner_only socratic rescue, got %d", llm.generateCalls)
 	}
 
 	followUp, err := repo.GetTaskByID(res.NextTaskID)
@@ -206,8 +89,8 @@ func TestTransitionTask_CompleteSocraticRescueFeynmanOnly(t *testing.T) {
 	if payloadMap["source"] != "socratic_rescue_requiz" {
 		t.Errorf("expected source=socratic_rescue_requiz, got %v", payloadMap["source"])
 	}
-	if payloadMap["mode"] != "feynman_only" {
-		t.Errorf("expected mode=feynman_only, got %v", payloadMap["mode"])
+	if payloadMap["mode"] != "examiner_only" {
+		t.Errorf("expected mode=examiner_only, got %v", payloadMap["mode"])
 	}
 	if payloadMap["topic_id"] != topicID {
 		t.Errorf("expected topic_id=%s, got %v", topicID, payloadMap["topic_id"])
@@ -225,11 +108,6 @@ func TestPassedQuizPersistsPendingFlashcardGenerateTask(t *testing.T) {
 		answers   []models.QuizAnswer
 		reflect   string
 	}{
-		{
-			name:    "feynman_only",
-			payload: `{"mode":"feynman_only","questions":[],"passing_score":70}`,
-			reflect: "Machine learning learns rules from data using remember-formulate-predict.",
-		},
 		{
 			name:    "standard_mcq",
 			payload: `{"mode":"off","questions":[{"id":"q1","prompt":"P1","options":["A","B"],"correct_answer":"A"}],"passing_score":70}`,
@@ -313,5 +191,267 @@ func TestPassedQuizPersistsPendingFlashcardGenerateTask(t *testing.T) {
 				t.Errorf("expected 0 PENDING FLASHCARD_GENERATE tasks after completion, got %d", remainingPending)
 			}
 		})
+	}
+}
+
+func TestParseShortAnswerScoreLLMResponse_FailFast(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr bool
+		wantVal int
+	}{
+		{"valid", `{"score":8,"probe_hint":"","probe_question":"","feedback":"Good explanation."}`, false, 8},
+		{"missing_score", `{"feedback":"Good explanation."}`, true, 0},
+		{"score_zero", `{"score":0,"feedback":"Too low."}`, true, 0},
+		{"score_eleven", `{"score":11,"feedback":"Too high."}`, true, 0},
+		{"empty_feedback", `{"score":7,"feedback":"   "}`, true, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := parseShortAnswerScoreLLMResponse(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %s, got %+v", tc.name, parsed)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if parsed.Score == nil || *parsed.Score != tc.wantVal {
+				t.Fatalf("expected score %d, got %+v", tc.wantVal, parsed.Score)
+			}
+		})
+	}
+}
+
+func TestCompleteExaminerTask_ServerAuthoritativeAndSideEffects(t *testing.T) {
+	repo, svc := setupFeynmanOnlyTestEnv(t, &dummyLLM{model: "test-fast"})
+	nbID := "nb-examiner-complete"
+	topicID := "topic-examiner-complete"
+	questionID := "q-examiner-1"
+	taskID := "task-examiner-pass"
+
+	if err := repo.EnsureTopic(topicID, "Examiner Topic"); err != nil {
+		t.Fatalf("EnsureTopic failed: %v", err)
+	}
+	if err := repo.CreateNotebook(nbID, "Examiner NB", "/tmp/exam.pdf", "pdf", topicID, "", 10, ""); err != nil {
+		t.Fatalf("CreateNotebook failed: %v", err)
+	}
+	if err := repo.CreateWrittenQuestion(models.WrittenQuestion{
+		ID:              questionID,
+		TopicID:         topicID,
+		Prompt:          "Explain gradient descent conceptually.",
+		SourcePageStart: 1,
+		SourcePageEnd:   5,
+	}); err != nil {
+		t.Fatalf("CreateWrittenQuestion failed: %v", err)
+	}
+
+	// Missing persisted answer must fail fast
+	if err := repo.InsertStudyTask(models.StudyQueueTask{
+		ID:          taskID,
+		NotebookID:  nbID,
+		TopicID:     topicID,
+		TaskType:    models.StudyTaskTypeQuiz,
+		Status:      models.StudyTaskStatusPending,
+		PayloadJSON: `{"mode":"examiner_only","questions":[],"passing_score":80}`,
+		StartPage:   1,
+		EndPage:     5,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask failed: %v", err)
+	}
+	if res := svc.CompleteExaminerTask(taskID, questionID); res["error"] == nil {
+		t.Fatalf("expected error when no persisted written answer exists, got %+v", res)
+	}
+
+	// Persist attempt 1 (score 6 -> fails 80 threshold) then attempt 2 (score 8 -> passes 80 threshold)
+	tx, err := repo.Begin()
+	if err != nil {
+		t.Fatalf("Begin failed: %v", err)
+	}
+	if err := repo.SaveWrittenAnswerTx(tx, models.WrittenAnswer{
+		QuestionID: questionID,
+		UserAnswer: "Attempt 1",
+		Score:      6,
+		Feedback:   "Initial gaps.",
+	}); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("SaveWrittenAnswerTx 1 failed: %v", err)
+	}
+	if err := repo.SaveWrittenAnswerTx(tx, models.WrittenAnswer{
+		QuestionID: questionID,
+		UserAnswer: "Attempt 2",
+		Score:      8,
+		Feedback:   "Clear intuition.",
+	}); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("SaveWrittenAnswerTx 2 failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+
+	res := svc.CompleteExaminerTask(taskID, questionID)
+	if res["error"] != nil {
+		t.Fatalf("CompleteExaminerTask failed: %v", res["error"])
+	}
+	if res["score"] != 80 || res["passed"] != true || res["passing_score"] != 80 || res["flashcards_pending"] != true || res["remediation_action"] != "none" {
+		t.Fatalf("unexpected CompleteExaminerTask result: %+v", res)
+	}
+	if res["rewards"] == nil {
+		t.Errorf("expected non-nil rewards on pass")
+	}
+
+	pendingFG, err := repo.CountTasksByTopicTypeAndStatus(topicID, string(models.StudyTaskTypeFlashcardGenerate), string(models.StudyTaskStatusPending))
+	if err != nil || pendingFG != 1 {
+		t.Fatalf("expected 1 PENDING FLASHCARD_GENERATE task, got %d (err=%v)", pendingFG, err)
+	}
+
+	var answersJSON string
+	if err := repo.QueryRowForTest("SELECT answers_json FROM quiz_attempts WHERE task_id = ?", taskID).Scan(&answersJSON); err != nil {
+		t.Fatalf("failed to query quiz_attempts: %v", err)
+	}
+	if answersJSON != "[]" {
+		t.Errorf("expected answers_json='[]', got %q", answersJSON)
+	}
+}
+
+func TestCompleteExaminerTask_RescueRequizFailMarksExternalHelp(t *testing.T) {
+	repo, svc := setupFeynmanOnlyTestEnv(t, &dummyLLM{model: "test-fast"})
+	nbID := "nb-examiner-rescue"
+	topicID := "topic-examiner-rescue"
+	questionID := "q-examiner-rescue"
+	taskID := "task-examiner-rescue-fail"
+
+	if err := repo.EnsureTopic(topicID, "Rescue Topic"); err != nil {
+		t.Fatalf("EnsureTopic failed: %v", err)
+	}
+	if err := repo.CreateNotebook(nbID, "Rescue NB", "/tmp/rescue.pdf", "pdf", topicID, "", 10, ""); err != nil {
+		t.Fatalf("CreateNotebook failed: %v", err)
+	}
+	if err := repo.CreateWrittenQuestion(models.WrittenQuestion{
+		ID:              questionID,
+		TopicID:         topicID,
+		Prompt:          "Explain entropy.",
+		SourcePageStart: 1,
+		SourcePageEnd:   3,
+	}); err != nil {
+		t.Fatalf("CreateWrittenQuestion failed: %v", err)
+	}
+	tx, err := repo.Begin()
+	if err != nil {
+		t.Fatalf("Begin failed: %v", err)
+	}
+	if err := repo.SaveWrittenAnswerTx(tx, models.WrittenAnswer{
+		QuestionID: questionID,
+		UserAnswer: "Still confused.",
+		Score:      5,
+		Feedback:   "Core gap remains.",
+	}); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("SaveWrittenAnswerTx failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+
+	if err := repo.InsertStudyTask(models.StudyQueueTask{
+		ID:          taskID,
+		NotebookID:  nbID,
+		TopicID:     topicID,
+		TaskType:    models.StudyTaskTypeQuiz,
+		Status:      models.StudyTaskStatusActive,
+		PayloadJSON: `{"source":"socratic_rescue_requiz","mode":"examiner_only","questions":[],"passing_score":70}`,
+		StartPage:   1,
+		EndPage:     3,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask failed: %v", err)
+	}
+
+	res := svc.CompleteExaminerTask(taskID, questionID)
+	if res["error"] != nil {
+		t.Fatalf("CompleteExaminerTask failed: %v", res["error"])
+	}
+	if res["passed"] != false || res["remediation_action"] != "external_help_required" {
+		t.Fatalf("expected external_help_required on failed rescue requiz, got %+v", res)
+	}
+}
+
+type recordingLLM struct {
+	dummyLLM
+	lastPrompt string
+}
+
+func (r *recordingLLM) GenerateAnswer(prompt string) (string, error) {
+	r.lastPrompt = prompt
+	return r.dummyLLM.GenerateAnswer(prompt)
+}
+
+func TestScoreShortAnswer_DynamicProbeThresholdAndSchemaOrder(t *testing.T) {
+	llm := &recordingLLM{
+		dummyLLM: dummyLLM{
+			model:  "test-fast",
+			answer: `{"score":7,"probe_hint":"Should be stripped.","probe_question":"Should be stripped?","feedback":"Passing conceptual answer."}`,
+		},
+	}
+	repo, svc := setupFeynmanOnlyTestEnv(t, llm)
+	questionID := "q-non-bounded"
+	topicID := "topic-non-bounded"
+	if err := repo.EnsureTopic(topicID, "Topic"); err != nil {
+		t.Fatalf("EnsureTopic failed: %v", err)
+	}
+	if err := repo.CreateWrittenQuestion(models.WrittenQuestion{
+		ID:      questionID,
+		TopicID: topicID,
+		Prompt:  "Explain momentum.",
+	}); err != nil {
+		t.Fatalf("CreateWrittenQuestion failed: %v", err)
+	}
+
+	res := svc.ScoreShortAnswer(questionID, "Mass times velocity intuition.")
+	if res["error"] != nil {
+		t.Fatalf("ScoreShortAnswer failed: %v", res["error"])
+	}
+	if res["score"] != 7 {
+		t.Fatalf("expected score 7, got %v", res["score"])
+	}
+	// Default passingScore is 70 -> score 7 (70%) passes, so probe must be empty!
+	if res["probe_hint"] != "" || res["probe_question"] != "" {
+		t.Fatalf("expected empty probe for passing score 7/10 at 70%% threshold, got hint=%q q=%q", res["probe_hint"], res["probe_question"])
+	}
+	if !strings.Contains(llm.lastPrompt, `{"score":number,"probe_hint":"...","probe_question":"...","feedback":"..."}`) {
+		t.Errorf("expected probe fields before feedback in prompt schema")
+	}
+}
+
+func TestScoreShortAnswer_FailsFastOnMissingSourceContext(t *testing.T) {
+	llm := &dummyLLM{
+		model:  "test-fast",
+		answer: `{"score":8,"probe_hint":"","probe_question":"","feedback":"Good."}`,
+	}
+	repo, svc := setupFeynmanOnlyTestEnv(t, llm)
+	topicID := "comprehensive-missing-nb-p1-5"
+	questionID := "q-missing-src"
+	if err := repo.EnsureTopic(topicID, "Comprehensive Missing"); err != nil {
+		t.Fatalf("EnsureTopic failed: %v", err)
+	}
+	if err := repo.CreateWrittenQuestion(models.WrittenQuestion{
+		ID:              questionID,
+		TopicID:         topicID,
+		Prompt:          "Explain X.",
+		SourcePageStart: 1,
+		SourcePageEnd:   5,
+	}); err != nil {
+		t.Fatalf("CreateWrittenQuestion failed: %v", err)
+	}
+
+	res := svc.ScoreShortAnswer(questionID, "My answer.")
+	if res["error"] == nil {
+		t.Fatalf("expected error when page-bounded source context is missing, got %+v", res)
+	}
+	if llm.generateCalls != 0 {
+		t.Errorf("expected 0 LLM calls when source context is missing, got %d", llm.generateCalls)
 	}
 }

@@ -676,10 +676,17 @@ async function rate(ratingKey) {
   isSubmittingReview.value = true
   try {
     if (queueMode.value) {
+      const isAgain = ratingKey === 'again'
       // Optimistic transition: shift card immediately so the UX is instantaneous
-      const wasLastCard = sessionRemaining.value <= 1
+      const wasLastCard = !isAgain && sessionRemaining.value <= 1
       flipped.value = false
-      if (!wasLastCard) {
+      if (isAgain) {
+        const [requeued] = cards.value.splice(reviewIndex.value, 1)
+        if (requeued) cards.value.push(requeued)
+        if (reviewIndex.value >= cards.value.length) {
+          reviewIndex.value = 0
+        }
+      } else if (!wasLastCard) {
         sessionRemaining.value = Math.max(0, sessionRemaining.value - 1)
         reviewIndex.value++
       }
@@ -698,7 +705,12 @@ async function rate(ratingKey) {
       return
     }
     flipped.value = false
-    reviewIndex.value++
+    if (ratingKey === 'again') {
+      const [requeued] = cards.value.splice(reviewIndex.value, 1)
+      if (requeued) cards.value.push(requeued)
+    } else {
+      reviewIndex.value++
+    }
   } catch (e) {
     error.value = `Failed to save review: ${e?.message ?? 'Unknown error'}`
   } finally {

@@ -989,7 +989,7 @@ func TestApp_GetUserSettings_IncludesAllConfiguredFields(t *testing.T) {
 		QuizQuestionCount:       6,
 		QuizPassingScore:        80,
 		TutorStyle:              "direct",
-		QuizSynthesisMode:       "viva",
+		QuizSynthesisMode:       "examiner_only",
 	})
 	if updateRes["error"] != nil {
 		t.Fatalf("UpdateUserSettings failed: %v", updateRes["error"])
@@ -1022,8 +1022,16 @@ func TestApp_GetUserSettings_IncludesAllConfiguredFields(t *testing.T) {
 	if fetched["min_session_words"] != 2500 {
 		t.Errorf("expected min_session_words 2500, got %v", fetched["min_session_words"])
 	}
-	if fetched["quiz_synthesis_mode"] != "viva" {
-		t.Errorf("expected quiz_synthesis_mode viva, got %v", fetched["quiz_synthesis_mode"])
+	if fetched["quiz_synthesis_mode"] != "examiner_only" {
+		t.Errorf("expected quiz_synthesis_mode examiner_only, got %v", fetched["quiz_synthesis_mode"])
+	}
+
+	// Verify legacy mode normalization
+	if got := db.NormalizeQuizSynthesisMode("viva"); got != "quiz_only" {
+		t.Errorf("expected legacy viva to normalize to quiz_only, got %q", got)
+	}
+	if got := db.NormalizeQuizSynthesisMode("feynman_only"); got != "examiner_only" {
+		t.Errorf("expected legacy feynman_only to normalize to examiner_only, got %q", got)
 	}
 }
 

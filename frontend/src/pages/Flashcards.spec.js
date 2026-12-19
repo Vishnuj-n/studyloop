@@ -261,5 +261,71 @@ describe('Flashcards.vue Integration', () => {
     expect(wrapper.find('.review-session').exists()).toBe(true)
     expect(wrapper.text()).toContain('What is FSRS?')
   })
+
+  it('re-queues card on Again rating in queue mode without decrementing remaining or completing session', async () => {
+    appApi.getNotebooks.mockResolvedValue([{ id: 'nb-1', title: 'Calculus 101' }])
+    appApi.activateTask.mockResolvedValue({ ok: true })
+    appApi.recordCardReview.mockResolvedValue({ remaining: 2 })
+    appApi.completeReviewSession.mockResolvedValue({ ok: true })
+    appApi.getReviewSession.mockResolvedValue({
+      session: {
+        task: { id: 'task-again-1', notebook_id: 'nb-1' },
+        cards: [
+          { card_id: 'c1', prompt: 'Card One', answer: 'Answer One', status: 'pending' },
+          { card_id: 'c2', prompt: 'Card Two', answer: 'Answer Two', status: 'pending' },
+        ],
+        next_pending_idx: 0,
+        remaining: 2,
+      },
+    })
+    routeQuery.value = { taskId: 'task-again-1', notebookId: 'nb-1' }
+
+    const wrapper = mount(Flashcards)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Card One')
+    expect(wrapper.text()).toContain('2 remaining')
+
+    // Rate first card Again: should move to Card Two, keep 2 remaining
+    await wrapper.find('#fc-reveal-btn').trigger('click')
+    await wrapper.find('#fc-rate-again').trigger('click')
+    await flushPromises()
+
+    expect(appApi.recordCardReview).toHaveBeenCalledWith('task-again-1', 'c1', 1)
+    expect(appApi.completeReviewSession).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Card Two')
+    expect(wrapper.text()).toContain('2 remaining')
+
+    // Rate Card Two Good: should show re-queued Card One, 1 remaining
+    appApi.recordCardReview.mockResolvedValueOnce({ remaining: 1 })
+    await wrapper.find('#fc-reveal-btn').trigger('click')
+    await wrapper.find('#fc-rate-good').trigger('click')
+    await flushPromises()
+
+    expect(appApi.recordCardReview).toHaveBeenLastCalledWith('task-again-1', 'c2', 3)
+    expect(appApi.completeReviewSession).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Card One')
+    expect(wrapper.text()).toContain('1 remaining')
+
+    // Rate last remaining card (Card One) Again: must NOT complete session
+    appApi.recordCardReview.mockResolvedValueOnce({ remaining: 1 })
+    await wrapper.find('#fc-reveal-btn').trigger('click')
+    await wrapper.find('#fc-rate-again').trigger('click')
+    await flushPromises()
+
+    expect(appApi.recordCardReview).toHaveBeenLastCalledWith('task-again-1', 'c1', 1)
+    expect(appApi.completeReviewSession).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Card One')
+    expect(wrapper.text()).toContain('1 remaining')
+
+    // Rate Card One Good: now completes the session
+    appApi.recordCardReview.mockResolvedValueOnce({ remaining: 0 })
+    await wrapper.find('#fc-reveal-btn').trigger('click')
+    await wrapper.find('#fc-rate-good').trigger('click')
+    await flushPromises()
+
+    expect(appApi.recordCardReview).toHaveBeenLastCalledWith('task-again-1', 'c1', 3)
+    expect(appApi.completeReviewSession).toHaveBeenCalledWith('task-again-1')
+  })
 })
 
