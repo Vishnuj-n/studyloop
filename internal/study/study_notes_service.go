@@ -393,14 +393,14 @@ func (s *StudyService) GenerateTopicStudyNoteForRange(topicID, notebookID string
 		return nil, fmt.Errorf("no content chunks available for topic %s", topicID)
 	}
 
-	// Sort chunks: top importance score first, then page number
+	// Sort chunks in reading order (page number ASC, then ID ASC) so logical cause-and-effect stays intact
 	sortedChunks := make([]models.Chunk, len(chunks))
 	copy(sortedChunks, chunks)
 	sort.SliceStable(sortedChunks, func(i, j int) bool {
-		if sortedChunks[i].ImportanceScore != sortedChunks[j].ImportanceScore {
-			return sortedChunks[i].ImportanceScore > sortedChunks[j].ImportanceScore
+		if sortedChunks[i].PageNum != sortedChunks[j].PageNum {
+			return sortedChunks[i].PageNum < sortedChunks[j].PageNum
 		}
-		return sortedChunks[i].PageNum < sortedChunks[j].PageNum
+		return sortedChunks[i].ID < sortedChunks[j].ID
 	})
 
 	// User settings for model tier and detail level
