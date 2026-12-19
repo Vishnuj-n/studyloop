@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -77,46 +76,11 @@ type BootResult struct {
 	backupCancel context.CancelFunc
 }
 
-// GetRepo returns the current repository instance in a thread-safe manner.
-func (b *BootResult) GetRepo() *db.Repository {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.Repo
-}
-
 // SetRepo atomically updates the current repository instance.
 func (b *BootResult) SetRepo(repo *db.Repository) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.Repo = repo
-}
-
-// GetEmbedder returns the active ONNX embedder in a thread-safe manner.
-func (b *BootResult) GetEmbedder() *embeddings.OnnxEmbedder {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.Embedder
-}
-
-// IsAIReady reports whether AI/vector capabilities are active and ready.
-func (b *BootResult) IsAIReady() bool {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.AiReady
-}
-
-// GetAIInitError returns the AI initialization error, if any.
-func (b *BootResult) GetAIInitError() error {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.AiInitErr
-}
-
-// GetAIInitErrorString returns the string representation of any AI initialization error.
-func (b *BootResult) GetAIInitErrorString() string {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.AiInitError
 }
 
 // SetAIState updates AI readiness, embedder, and error state under lock.
@@ -131,38 +95,6 @@ func (b *BootResult) SetAIState(ready bool, emb *embeddings.OnnxEmbedder, err er
 	} else {
 		b.AiInitError = ""
 	}
-}
-
-// Close gracefully releases all resources held by BootResult, including cancelling
-// pending background backups, closing the ONNX embedder, and closing the database pool.
-func (b *BootResult) Close() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	if b.backupCancel != nil {
-		b.backupCancel()
-		b.backupCancel = nil
-	}
-
-	var errs []error
-	if b.Embedder != nil {
-		if err := b.Embedder.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("closing embedder: %w", err))
-		}
-		b.Embedder = nil
-	}
-
-	if b.Repo != nil {
-		if err := b.Repo.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("closing repository: %w", err))
-		}
-		b.Repo = nil
-	}
-
-	if len(errs) > 0 {
-		return fmt.Errorf("error during BootResult shutdown: %v", errs)
-	}
-	return nil
 }
 
 // Bootstrap runs the entire system initialization sequence: directory resolution,
@@ -270,122 +202,6 @@ func Bootstrap(ctx context.Context) (*BootResult, error) {
 
 	utils.Infof("App initialized successfully")
 	return res, nil
-}
-
-// InitializeAI runs the complete RAG/vector initialization sequence: asset verification,
-// DLL staging, DB connection reload with sqlite-vec extension, and ONNX embedder stack setup.
-// It gracefully degrades if AI assets are unavailable, keeping the plain DB running.
-func (b *BootResult) InitializeAI(ctx context.Context) (*embeddings.OnnxEmbedder, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
-	dbPath, err := ResolveDBPath()
-	if err != nil {
-		b.SetAIState(false, nil, err)
-		return nil, err
-	}
-
-	am, err := NewAssetManager(ctx)
-	if err != nil {
-		initErr := fmt.Errorf("asset manager init failed: %w", err)
-		b.SetAIState(false, nil, initErr)
-		utils.Warnf("%v", initErr)
-		return nil, nil
-	}
-
-	if err := am.EnsureAssetsReady(); err != nil {
-		initErr := fmt.Errorf("RAG assets not ready: %w", err)
-		b.SetAIState(false, nil, initErr)
-		utils.Warnf("%v", initErr)
-		return nil, nil
-	}
-
-	if _, err := am.StageDLLs(); err != nil {
-		initErr := fmt.Errorf("failed to stage DLLs: %w", err)
-		b.SetAIState(false, nil, initErr)
-		utils.Warnf("%v", initErr)
-		return nil, nil
-	}
-
-	// Close pre-extension repository pool first to prevent Windows file locking conflicts
-	prevRepo := b.GetRepo()
-	if prevRepo != nil {
-		_ = prevRepo.Close()
-	}
-
-	newRepo, err := db.Init(dbPath, am.Vec0DllPath())
-	if err != nil {
-		initErr := fmt.Errorf("failed to reload DB with vector extension: %w", err)
-		b.SetAIState(false, nil, initErr)
-		utils.Errorf("%v. Falling back to non-vector DB initialization.", initErr)
-
-		fbRepo, fbErr := db.Init(dbPath, "")
-		if fbErr != nil {
-			return nil, fmt.Errorf("failed to reload DB even without vector extension: %w", fbErr)
-		}
-		b.SetRepo(fbRepo)
-		if b.RetrievalEngine != nil {
-			b.RetrievalEngine.SetRepo(fbRepo)
-		}
-		return nil, nil
-	}
-
-	b.SetRepo(newRepo)
-	if b.RetrievalEngine != nil {
-		b.RetrievalEngine.SetRepo(newRepo)
-	}
-
-	if !newRepo.IsVecExtensionLoaded() {
-		initErr := errors.New("sqlite-vec extension is missing or failed to load (requires CGO and vec0 binary)")
-		b.SetAIState(false, nil, initErr)
-		utils.Warnf("%v", initErr)
-		return nil, nil
-	}
-
-	// Vector DB is live — bring up embedder stack
-	return b.initEmbedderStack(am)
-}
-
-// initEmbedderStack creates the ONNX embedder, tokenizer, and vector schema table.
-func (b *BootResult) initEmbedderStack(am *AssetManager) (*embeddings.OnnxEmbedder, error) {
-	emb, err := embeddings.NewOnnxEmbedder(am.ModelPath(), am.TokenizerPath(), am.OnnxRuntimePath())
-	if err != nil {
-		initErr := fmt.Errorf("failed to load ONNX embedder: %w", err)
-		b.SetAIState(false, nil, initErr)
-		utils.Warnf("%v", initErr)
-		return nil, nil
-	}
-
-	if err := embeddings.InitPromptTokenizer(am.TokenizerPath()); err != nil {
-		initErr := fmt.Errorf("could not initialize prompt tokenizer: %w", err)
-		b.SetAIState(false, nil, initErr)
-		utils.Warnf("%v", initErr)
-		_ = emb.Close()
-		return nil, nil
-	}
-
-	currentRepo := b.GetRepo()
-	if currentRepo != nil {
-		if err := currentRepo.InitWithVectorDimension(emb.GetDimension()); err != nil {
-			initErr := fmt.Errorf("could not initialize vector table: %w", err)
-			b.SetAIState(false, nil, initErr)
-			utils.Warnf("%v", initErr)
-			_ = emb.Close()
-			return nil, nil
-		}
-
-		// Reset any stuck INDEXING status back to PENDING for the indexing queue
-		if err := currentRepo.ResetIndexingStatus(); err != nil {
-			utils.Warnf("failed to reset notebook indexing statuses: %v", err)
-		}
-	}
-
-	b.SetAIState(true, emb, nil)
-	if b.RetrievalEngine != nil {
-		b.RetrievalEngine.SetEmbedder(emb)
-	}
-	return emb, nil
 }
 
 // initRetrievalEngine constructs the hybrid retrieval engine and pre-populates lexical chunks.
