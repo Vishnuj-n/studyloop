@@ -55,6 +55,24 @@ func (s *StudyService) GenerateFSRSCardsForTopic(topicID, notebookID string, sta
 		return nil, nil, false, "", fmt.Errorf("topic ID and notebook ID are required")
 	}
 
+	if startPage > 0 && endPage >= startPage {
+		existingCards, err := s.repo.GetFlashcardsForTopicByPageRange(topicID, startPage, endPage)
+		if err != nil {
+			return nil, nil, false, "", fmt.Errorf("failed to check existing flashcards for page range %d-%d: %w", startPage, endPage, err)
+		}
+		if len(existingCards) > 0 {
+			cardIDs := make([]string, len(existingCards))
+			for i, card := range existingCards {
+				cardIDs[i] = card.ID
+			}
+			persistedStates, err := s.repo.GetFlashcardStatesByIDs(cardIDs)
+			if err != nil {
+				return nil, nil, false, "", fmt.Errorf("failed to fetch flashcard states: %w", err)
+			}
+			return existingCards, persistedStates, true, "", nil
+		}
+	}
+
 	cards, tier, err := s.generateFlashcardsCore(notebookID, startPage, endPage)
 	if err != nil {
 		return nil, nil, false, "", err

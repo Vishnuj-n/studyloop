@@ -77,17 +77,12 @@ Respond ONLY with valid JSON in this exact structure:
 	var feedback models.FeynmanReflectionFeedback
 	if err := json.Unmarshal([]byte(cleanJSON), &feedback); err != nil {
 		utils.Warnf("[FEYNMAN_REFLECTION] Failed to parse JSON: %v, raw: %s", err, raw)
-		// Fallback graceful feedback
-		return &models.FeynmanReflectionFeedback{
-			Strengths:   []string{"Explanation recorded."},
-			Gaps:        []string{},
-			Calibration: "Solid Understanding",
-			Summary:     strings.TrimSpace(raw),
-		}, nil
+		return nil, fmt.Errorf("failed to parse Feynman reflection feedback JSON: %w", err)
 	}
 
+	feedback.Calibration = strings.TrimSpace(feedback.Calibration)
 	if feedback.Calibration == "" {
-		feedback.Calibration = "Partially Clear"
+		return nil, fmt.Errorf("Feynman reflection feedback missing required calibration field")
 	}
 	return &feedback, nil
 }

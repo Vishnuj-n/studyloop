@@ -155,8 +155,10 @@ func (s *StudyService) RecordCardReview(taskID, cardID string, rating int) (int,
 	}
 
 	return s.withFlashcardTaskTx(taskID, func(tx *sql.Tx) error {
-		if err := s.repo.MarkReviewTaskCardReviewedTx(tx, taskID, cardID); err != nil {
-			return err
+		if rating != scheduler.Again {
+			if err := s.repo.MarkReviewTaskCardReviewedTx(tx, taskID, cardID); err != nil {
+				return err
+			}
 		}
 		if _, _, _, err := s.applyFlashcardReview(tx, cardID, rating); err != nil {
 			return err

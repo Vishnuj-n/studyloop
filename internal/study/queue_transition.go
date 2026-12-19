@@ -163,6 +163,9 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		if task.Status != models.StudyTaskStatusActive {
 			return TransitionResult{}, fmt.Errorf("task %s is not ACTIVE (status=%s)", req.TaskID, task.Status)
 		}
+		if req.Score < 0 || req.Score > 100 {
+			return TransitionResult{}, fmt.Errorf("invalid milestone exam score %d: must be between 0 and 100", req.Score)
+		}
 		if err := s.repo.CompleteTask(req.TaskID, models.CompletionResult{
 			Status: models.StudyTaskStatusCompleted,
 		}); err != nil {
@@ -170,9 +173,6 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		}
 
 		score := req.Score
-		if score <= 0 {
-			score = 100
-		}
 		passed := score >= 70
 
 		// Seed the next reading task so completing a milestone does not leave

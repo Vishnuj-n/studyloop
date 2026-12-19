@@ -635,6 +635,26 @@ func (r *Repository) DeleteFSRSCardsByTopicIDTx(tx *sql.Tx, topicID string) erro
 	return err
 }
 
+// DeleteFSRSCardsByPageRangeTx deletes FSRS cards belonging to chunks within the given page range for a topic.
+// Cards outside the page range and cards without a matching source chunk in that range are preserved.
+func (r *Repository) DeleteFSRSCardsByPageRangeTx(tx *sql.Tx, topicID string, startPage, endPage int) error {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return fmt.Errorf("topic id is required")
+	}
+	if startPage <= 0 || endPage < startPage {
+		return fmt.Errorf("invalid page range: start=%d end=%d", startPage, endPage)
+	}
+	_, err := tx.Exec(`
+		DELETE FROM fsrs_cards
+		WHERE topic_id = ?
+		  AND source_chunk_id IN (
+		      SELECT id FROM chunks WHERE topic_id = ? AND page_num BETWEEN ? AND ?
+		  )
+	`, topicID, topicID, startPage, endPage)
+	return err
+}
+
 // MarkTopicExternalHelpRequiredTx sets external_help_required = 1 for the specified topic within a transaction.
 func (r *Repository) MarkTopicExternalHelpRequiredTx(tx *sql.Tx, topicID string) error {
 	topicID = strings.TrimSpace(topicID)

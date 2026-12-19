@@ -880,12 +880,14 @@ func (s *StudyService) triggerSocraticRescueHandoffTx(
 
 
 
-	// Safety transaction: Delete FSRS cards to protect purity from rote clutter
-
-	if err := s.repo.DeleteFSRSCardsByTopicIDTx(tx, task.TopicID); err != nil {
-
-		utils.Warnf("[SOCRATIC_RESCUE] failed to clean up FSRS cards topicID=%s: %v — continuing with socratic rescue creation", task.TopicID, err)
-
+	// Safety transaction: Delete only FSRS cards within the failed task's page range
+	// to protect purity from rote clutter without wiping other reading sessions.
+	if task.StartPage > 0 && task.EndPage >= task.StartPage {
+		if err := s.repo.DeleteFSRSCardsByPageRangeTx(tx, task.TopicID, task.StartPage, task.EndPage); err != nil {
+			utils.Warnf("[SOCRATIC_RESCUE] failed to clean up FSRS cards topicID=%s pages=%d-%d: %v — continuing with socratic rescue creation", task.TopicID, task.StartPage, task.EndPage, err)
+		}
+	} else {
+		utils.Warnf("[SOCRATIC_RESCUE] skipping FSRS card cleanup topicID=%s taskID=%s: no valid page range (%d-%d)", task.TopicID, task.ID, task.StartPage, task.EndPage)
 	}
 
 
