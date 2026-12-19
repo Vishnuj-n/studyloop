@@ -132,6 +132,9 @@ func (r *Repository) GetNotebookCertificateStats(notebookID string) (*NotebookCe
 				}
 			}
 		}
+		if err := fcRows.Err(); err != nil {
+			return nil, fmt.Errorf("failed iterating flashcard rows: %w", err)
+		}
 		targetNb.FlashcardsMastered = masteredCount
 	}
 

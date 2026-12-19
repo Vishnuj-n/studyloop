@@ -248,3 +248,83 @@ func (r *Repository) FindCompletedReadingTaskForTopic(topicID string, startPage 
 	return taskID, nil
 }
 
+// QuizAttemptLogRecord represents a concise quiz attempt entry for study logs and diagnostics.
+type QuizAttemptLogRecord struct {
+	ID            string `json:"id"`
+	TaskID        string `json:"task_id"`
+	NotebookID    string `json:"notebook_id"`
+	NotebookTitle string `json:"notebook_title"`
+	TopicID       string `json:"topic_id,omitempty"`
+	TopicTitle    string `json:"topic_title,omitempty"`
+	Score         int    `json:"score"`
+	Passed        bool   `json:"passed"`
+	CompletedAt   int64  `json:"completed_at"`
+}
+
+// GetRecentQuizAttempts returns recent quiz attempts joined with notebook and topic titles.
+func (r *Repository) GetRecentQuizAttempts(notebookID string, limit int) ([]QuizAttemptLogRecord, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	notebookID = strings.TrimSpace(notebookID)
+
+	query := `
+		SELECT
+			qa.id,
+			qa.task_id,
+			sq.notebook_id,
+			COALESCE(nb.title, 'Unknown Notebook'),
+			COALESCE(sq.topic_id, ''),
+			COALESCE(t.title, ''),
+			qa.score,
+			qa.passed,
+			qa.completed_at
+		FROM quiz_attempts qa
+		JOIN study_queue sq ON sq.id = qa.task_id
+		LEFT JOIN notebooks nb ON nb.id = sq.notebook_id
+		LEFT JOIN topics t ON t.id = sq.topic_id
+	`
+	args := []interface{}{}
+	if notebookID != "" {
+		query += ` WHERE sq.notebook_id = ? `
+		args = append(args, notebookID)
+	}
+	query += ` ORDER BY qa.completed_at DESC LIMIT ? `
+	args = append(args, limit)
+
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed querying recent quiz attempts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var records []QuizAttemptLogRecord
+	for rows.Next() {
+		var rec QuizAttemptLogRecord
+		var passedInt int
+		if err := rows.Scan(
+			&rec.ID,
+			&rec.TaskID,
+			&rec.NotebookID,
+			&rec.NotebookTitle,
+			&rec.TopicID,
+			&rec.TopicTitle,
+			&rec.Score,
+			&passedInt,
+			&rec.CompletedAt,
+		); err != nil {
+			return nil, fmt.Errorf("error scanning quiz attempt row: %w", err)
+		}
+		rec.Passed = passedInt != 0
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("quiz attempt rows iteration error: %w", err)
+	}
+	return records, nil
+}
+
+
