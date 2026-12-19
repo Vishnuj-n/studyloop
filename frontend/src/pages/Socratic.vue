@@ -259,7 +259,7 @@ const selectionHint = computed(() => {
     if (ragEntireNotebookEnabled.value) {
       return 'Current retrieval scope: Entire Book'
     }
-    return 'Choose a topic to run RAG.'
+    return 'Choose a topic to search in your textbook.'
   }
 
   return 'Current retrieval scope: Selected Topic'

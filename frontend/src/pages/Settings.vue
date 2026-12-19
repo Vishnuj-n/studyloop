@@ -100,7 +100,7 @@
           <header class="pane-header">
             <h2>AI &amp; Retrieval</h2>
             <p class="pane-subtitle">
-              Manage fast and heavy LLM endpoints, credentials, local vector retrieval, and AI tutor persona.
+              Manage AI models, API keys, local textbook search, and your AI tutor style.
             </p>
           </header>
 

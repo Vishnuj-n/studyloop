@@ -1,10 +1,10 @@
 <template>
   <div class="modal-overlay" @click.self="$emit('dismiss')">
     <div class="modal-card">
-      <h2>Local AI Setup (RAG)</h2>
+      <h2>Local Textbook Search Setup</h2>
       <p class="description">
-        We will run system specs check, stage DLLs, and initialize the ONNX embedding engine. This
-        will take a few seconds and run completely on your system.
+        We will check your system, prepare the required files, and set up on-device textbook search. This
+        takes a few seconds and runs completely on your computer.
       </p>
 
       <div class="rag-setup-box">

@@ -8,7 +8,11 @@
       Choose what happens when you fail a quiz so you can recover gaps without getting stuck.
     </p>
 
-    <fieldset class="form-group fieldset-reset">
+    <fieldset
+      class="form-group fieldset-reset"
+      :class="{ 'fieldset-disabled': settings.quiz_synthesis_mode === 'examiner_only' }"
+      :disabled="disabled || settings.quiz_synthesis_mode === 'examiner_only'"
+    >
       <legend class="sr-only">Quiz Failure Rescue Strategy</legend>
       <div class="strategy-options">
         <label
@@ -20,7 +24,7 @@
             type="radio"
             name="default_remedial_strategy"
             value="CLASSIC"
-            :disabled="disabled"
+            :disabled="disabled || settings.quiz_synthesis_mode === 'examiner_only'"
             style="cursor: pointer"
           />
           <div class="option-content">
@@ -41,7 +45,7 @@
             type="radio"
             name="default_remedial_strategy"
             value="FAST"
-            :disabled="disabled"
+            :disabled="disabled || settings.quiz_synthesis_mode === 'examiner_only'"
             style="cursor: pointer"
           />
           <div class="option-content">
@@ -52,6 +56,13 @@
           </div>
         </label>
       </div>
+      <p
+        v-if="settings.quiz_synthesis_mode === 'examiner_only'"
+        class="hint"
+        style="margin-top: 8px;"
+      >
+        Not used while Examiner Only is selected — missed concepts get a 1-turn follow-up probe in the examiner.
+      </p>
     </fieldset>
 
     <fieldset
@@ -173,6 +184,23 @@ h2 {
   margin: 0;
   padding: 0;
   min-width: 0;
+}
+
+.fieldset-disabled {
+  opacity: 0.55;
+}
+
+.fieldset-disabled .strategy-option {
+  cursor: not-allowed;
+}
+
+.fieldset-disabled .strategy-option:hover {
+  background: var(--surface-container-low);
+  box-shadow: none;
+}
+
+.fieldset-disabled input[type='radio'] {
+  cursor: not-allowed !important;
 }
 
 .fieldset-divider {

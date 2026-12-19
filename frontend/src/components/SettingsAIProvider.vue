@@ -5,8 +5,7 @@
       <span class="global-badge"><BaseIcon name="globe" size="12" /> Global</span>
     </div>
     <p class="hint" style="margin-top: -4px; margin-bottom: 8px">
-      Provider settings are saved in SQLite. API keys are saved in the OS credential manager through
-      the backend.
+      Provider settings are saved locally on your device. API keys are stored securely in your system keychain.
     </p>
 
     <div class="form-group">
