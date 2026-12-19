@@ -166,6 +166,13 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		if req.Score < 0 || req.Score > 100 {
 			return TransitionResult{}, fmt.Errorf("invalid milestone exam score %d: must be between 0 and 100", req.Score)
 		}
+		settings, settingsErr := s.repo.GetUserSettings()
+		if settingsErr != nil {
+			return TransitionResult{}, fmt.Errorf("failed to load user settings for milestone exam passing score: %w", settingsErr)
+		}
+		if settings == nil || settings.QuizPassingScore <= 0 {
+			return TransitionResult{}, fmt.Errorf("quiz_passing_score is not configured in user settings")
+		}
 		if err := s.repo.CompleteTask(req.TaskID, models.CompletionResult{
 			Status: models.StudyTaskStatusCompleted,
 		}); err != nil {
@@ -173,14 +180,13 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 		}
 
 		score := req.Score
-		passed := score >= 70
+		passed := score >= settings.QuizPassingScore
 
 		// Seed the next reading task so completing a milestone does not leave
 		// the queue dependent on whichever notebook was already seeded.
-		settings, settingsErr := s.repo.GetUserSettings()
 		targetWords := 3000
 		minWords := 0
-		if settingsErr == nil && settings != nil && settings.TargetSessionWords > 0 {
+		if settings.TargetSessionWords > 0 {
 			targetWords = settings.TargetSessionWords
 			minWords = settings.MinSessionWords
 		}
@@ -204,7 +210,10 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 			utils.Warnf("[QUEUE_TRANSITION] failed to record milestone analytics event: %v", trackErr)
 		}
 
-		rewards := s.awardCompletionRewards(req.TaskID, models.StudyTaskTypeMilestoneExam, score, score >= 100)
+		var rewards *models.RewardPayload
+		if passed {
+			rewards = s.awardCompletionRewards(req.TaskID, models.StudyTaskTypeMilestoneExam, score, score >= 100)
+		}
 		return TransitionResult{
 			Success: true,
 			TaskID:  req.TaskID,
@@ -309,14 +318,12 @@ func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest
 			return TransitionResult{}, fmt.Errorf("failed to commit socratic rescue completion: %w", err)
 		}
 
-		rewards := s.awardCompletionRewards(req.TaskID, models.StudyTaskTypeSocraticRemedial, 100, true)
 		utils.Infof("[SOCRATIC_RESCUE] rescue_completed taskID=%s topicID=%s requizTaskID=%s", req.TaskID, task.TopicID, quizTaskID)
 		return TransitionResult{
 			Success:      true,
 			TaskID:       req.TaskID,
 			NextTaskID:   quizTaskID,
 			NextTaskType: string(models.StudyTaskTypeQuiz),
-			Rewards:      rewards,
 		}, nil
 
 	case EventFailTask:

@@ -3,7 +3,6 @@ package study
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -400,7 +399,6 @@ func (s *StudyService) ScoreShortAnswer(questionID, userAnswer string) map[strin
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
-	probeThreshold := int(math.Ceil(float64(passingScore) / 10.0))
 
 	question, err := s.repo.GetWrittenQuestionByID(questionID)
 	if err != nil {
@@ -412,38 +410,21 @@ func (s *StudyService) ScoreShortAnswer(questionID, userAnswer string) map[strin
 
 	buildScorePrompt := func(sourceBlock string) string {
 		return fmt.Sprintf(`You are grading a student's answer in a conceptual assessment.
-Return STRICT JSON only in this shape: {"score":number,"probe_hint":"...","probe_question":"...","feedback":"..."}.
+Return STRICT JSON only in this shape: {"score":number,"feedback":"..."}.
 
-Scoring Philosophy & Rubric:
-- Score must be an integer from 1 to 10.
-- Focus strictly on CONCEPTUAL UNDERSTANDING, intuitive reasoning, and core principles—NOT formulas, equations, math derivations, or rote jargon.
-- Do NOT penalize the student for omitting mathematical formulas or textbook jargon if their conceptual explanation is sound.
-- Verify every claim strictly against the Source Material below. Do NOT award points for confident assertions or plausible-sounding claims that are not supported by or contradict the source material.
-- 1-3 = major conceptual misunderstanding.
-- 4-5 = partially correct intuition with notable gaps.
-- 6-7 = partial grasp with important missing nuance.
-- 8-10 = clear, accurate, and insightful understanding.
+Scoring Rubric (strictly against the Source Material below):
+- Score must be an integer from 1 to 10. Focus on conceptual understanding in plain English — do NOT penalize omitting formulas or textbook jargon.
+- 1-3 = major misunderstanding. 4-7 = partial grasp / missing nuance. 8-10 = clear, accurate understanding.
 
-Follow-up Probe Rules (generate BEFORE writing feedback, for score < %d):
-- If score < %d, provide:
-  - "probe_hint": ONE short sentence nudging which criterion or angle was under-explained WITHOUT revealing expected-answer keywords or the missing facts.
-  - "probe_question": ONE crisp, targeted follow-up question forcing the student to retrieve the missing piece from memory without leaking expected-answer keywords.
-- If score >= %d, set both "probe_hint" and "probe_question" to "".
-
-Feedback Guidelines:
-- Keep the feedback CONCISE, direct, and easy to read (avoid lengthy walls of text or unnecessary fluff).
-- Format in clean Markdown with clear headers and bullet points.
-- Use plain language and intuitive mental models. Format key terms with inline backticks (e.g., `+"`term`"+`).
-- If any math is strictly needed, use $inline$ or $$display$$—never bare parentheses for math equations.
-- Feedback structure (keep each section concise, 2-4 sentences or short bullet points):
-  ### Evaluation
-  - **What was done well**: Key concepts or intuitions the student understood correctly.
-  - **Gaps and misunderstandings**: Specific conceptual gaps or misconceptions (do not critique lack of formulas).
-  ### Expected Answer
-  A concise, intuitive explanation of the core concept and mechanism in plain English (2-4 sentences max).
+Feedback Guidelines (concise Markdown, no walls of text, inline `+"`backticks`"+` for key terms):
+### Evaluation
+- **What was done well**: 1–2 sentences on what the student nailed.
+- **What you missed**: 1–3 sentences explaining the specific gap or misconception and why it matters (with page number if present in the Source Material).
+### Expected Answer
+A concise plain-English explanation of the core idea (2–3 sentences max).
 %s
 Question: %s
-Student answer: %s`, probeThreshold, probeThreshold, probeThreshold, sourceBlock, question.Prompt, userAnswer)
+Student answer: %s`, sourceBlock, question.Prompt, userAnswer)
 	}
 
 	limits := s.fastLLMProvider.GetLimits()
@@ -476,10 +457,6 @@ Student answer: %s`, probeThreshold, probeThreshold, probeThreshold, sourceBlock
 	score := *parsed.Score
 	probeHint := ""
 	probeQuestion := ""
-	if score*10 < passingScore {
-		probeHint = strings.TrimSpace(parsed.ProbeHint)
-		probeQuestion = strings.TrimSpace(parsed.ProbeQuestion)
-	}
 
 	tx, err := s.repo.Begin()
 	if err != nil {
@@ -492,14 +469,16 @@ Student answer: %s`, probeThreshold, probeThreshold, probeThreshold, sourceBlock
 		}
 	}()
 
-	writtenAnswer := models.WrittenAnswer{
+	writtenAnswer := db.WrittenAnswerRecord{
 		QuestionID:    question.ID,
 		Score:         score,
+		AttemptType:   "initial",
+		InitialScore:  &score,
 		Feedback:      strings.TrimSpace(parsed.Feedback),
 		UserAnswer:    userAnswer,
 		SourceHeading: question.SourceHeading,
 	}
-	if err := s.repo.SaveWrittenAnswerTx(tx, writtenAnswer); err != nil {
+	if err := s.repo.SaveWrittenAnswerAttemptTx(tx, writtenAnswer); err != nil {
 		return map[string]interface{}{"error": "failed to save written answer: " + err.Error()}
 	}
 	if err := tx.Commit(); err != nil {
@@ -511,6 +490,7 @@ Student answer: %s`, probeThreshold, probeThreshold, probeThreshold, sourceBlock
 		"question_id":       question.ID,
 		"prompt":            question.Prompt,
 		"score":             score,
+		"attempt_type":      "initial",
 		"passing_score":     passingScore,
 		"feedback":          strings.TrimSpace(parsed.Feedback),
 		"probe_hint":        probeHint,
@@ -594,6 +574,12 @@ Attempt 2 (Follow-up / Clarification): %s`, sourceBlock, question.Prompt, initia
 	}
 	score := *parsed.Score
 
+	var initialScore *int
+	if initAns, initErr := s.repo.GetInitialWrittenAnswerByQuestionID(question.ID); initErr == nil && initAns != nil {
+		v := initAns.Score
+		initialScore = &v
+	}
+
 	combinedAnswer := initialAnswer + "\n\n[Follow-up]\n" + followUpAnswer
 	tx, err := s.repo.Begin()
 	if err != nil {
@@ -606,14 +592,16 @@ Attempt 2 (Follow-up / Clarification): %s`, sourceBlock, question.Prompt, initia
 		}
 	}()
 
-	writtenAnswer := models.WrittenAnswer{
+	writtenAnswer := db.WrittenAnswerRecord{
 		QuestionID:    question.ID,
 		Score:         score,
+		AttemptType:   "follow_up",
+		InitialScore:  initialScore,
 		Feedback:      strings.TrimSpace(parsed.Feedback),
 		UserAnswer:    combinedAnswer,
 		SourceHeading: question.SourceHeading,
 	}
-	if err := s.repo.SaveWrittenAnswerTx(tx, writtenAnswer); err != nil {
+	if err := s.repo.SaveWrittenAnswerAttemptTx(tx, writtenAnswer); err != nil {
 		return map[string]interface{}{"error": "failed to save follow-up written answer: " + err.Error()}
 	}
 	if err := tx.Commit(); err != nil {
@@ -621,15 +609,20 @@ Attempt 2 (Follow-up / Clarification): %s`, sourceBlock, question.Prompt, initia
 	}
 	committed = true
 
-	return map[string]interface{}{
+	resp := map[string]interface{}{
 		"question_id":       question.ID,
 		"prompt":            question.Prompt,
 		"score":             score,
+		"attempt_type":      "follow_up",
 		"feedback":          strings.TrimSpace(parsed.Feedback),
 		"source_page_start": question.SourcePageStart,
 		"source_page_end":   question.SourcePageEnd,
 		"source_heading":    question.SourceHeading,
 	}
+	if initialScore != nil {
+		resp["initial_score"] = *initialScore
+	}
+	return resp
 }
 
 // CompleteExaminerTask completes a queued examiner_only check task using the latest
@@ -653,7 +646,7 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		return map[string]interface{}{"error": fmt.Sprintf("task %s is not active (status=%s)", taskID, task.Status)}
 	}
 
-	latestAnswer, err := s.repo.GetLatestWrittenAnswerByQuestionID(questionID)
+	latestAnswer, err := s.repo.GetLatestWrittenAnswerAttemptByQuestionID(questionID)
 	if err != nil {
 		return map[string]interface{}{"error": "failed to load written answer: " + err.Error()}
 	}
@@ -664,12 +657,30 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		return map[string]interface{}{"error": fmt.Sprintf("invalid persisted score %d for question %s", latestAnswer.Score, questionID)}
 	}
 
+	// Preserve the unassisted initial score for mastery/pass evaluation so a
+	// follow-up assisted turn cannot silently overwrite the independent score.
+	isAssisted := latestAnswer.AttemptType == "follow_up"
+	initialScore := latestAnswer.Score
+	if isAssisted {
+		if initAns, initErr := s.repo.GetInitialWrittenAnswerByQuestionID(questionID); initErr == nil && initAns != nil {
+			if initAns.Score < 1 || initAns.Score > 10 {
+				return map[string]interface{}{"error": fmt.Sprintf("invalid persisted initial score %d for question %s", initAns.Score, questionID)}
+			}
+			initialScore = initAns.Score
+		} else if latestAnswer.InitialScore != nil {
+			if *latestAnswer.InitialScore < 1 || *latestAnswer.InitialScore > 10 {
+				return map[string]interface{}{"error": fmt.Sprintf("invalid persisted initial score %d for question %s", *latestAnswer.InitialScore, questionID)}
+			}
+			initialScore = *latestAnswer.InitialScore
+		}
+	}
+
 	passingScore, err := s.resolvePassingScore(task.PayloadJSON)
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
 
-	percent := latestAnswer.Score * 10
+	percent := initialScore * 10
 	passed := percent >= passingScore
 
 	isRescueRequiz := false
@@ -687,11 +698,29 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 	if passed {
 		correctCount = 1
 	}
+	var failedQuestions []models.FailedQuestionDetail
+	if !passed && !isRescueRequiz {
+		question, qErr := s.repo.GetWrittenQuestionByID(questionID)
+		if qErr != nil || question == nil {
+			if qErr != nil {
+				return map[string]interface{}{"error": "failed to load written question: " + qErr.Error()}
+			}
+			return map[string]interface{}{"error": fmt.Sprintf("written question not found: %s", questionID)}
+		}
+		failedQuestions = []models.FailedQuestionDetail{
+			{
+				Prompt:     strings.TrimSpace(question.Prompt),
+				UserAnswer: strings.TrimSpace(latestAnswer.UserAnswer),
+				Feedback:   strings.TrimSpace(latestAnswer.Feedback),
+			},
+		}
+	}
 	scoreRes := quizScoringResult{
-		correctCount: correctCount,
-		totalCount:   1,
-		score:        percent,
-		passed:       passed,
+		correctCount:    correctCount,
+		totalCount:      1,
+		score:           percent,
+		passed:          passed,
+		failedQuestions: failedQuestions,
 	}
 
 	tx, err := s.repo.Begin()
@@ -778,9 +807,12 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		}
 	}
 
-	return map[string]interface{}{
+	resp := map[string]interface{}{
 		"task_id":            task.ID,
 		"score":              percent,
+		"initial_score":      percent,
+		"attempt_type":       latestAnswer.AttemptType,
+		"is_assisted":        isAssisted,
 		"passed":             passed,
 		"passing_score":      passingScore,
 		"flashcards_pending": passed && task.TopicID != "" && task.NotebookID != "",
@@ -788,4 +820,8 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		"follow_up_task_id":  followUpTaskID,
 		"rewards":            rewards,
 	}
+	if isAssisted {
+		resp["follow_up_score"] = latestAnswer.Score * 10
+	}
+	return resp
 }

@@ -524,6 +524,7 @@ import {
   analyzeQuizFailure,
   generateFlashcards,
   getTaskContext,
+  getUserSettings,
 } from '../services/appApi'
 
 const route = useRoute()
@@ -535,6 +536,7 @@ const notebookID = ref('')
 const isMilestone = ref(false)
 const overallScore = ref(0)
 const overallPassed = ref(false)
+const passingScore = ref(null)
 const flashcardsPending = ref(false)
 const processingExit = ref(false)
 const activeFilter = ref('all')
@@ -560,9 +562,30 @@ onMounted(async () => {
       isMilestone.value = !!parsed.isMilestone
       overallScore.value = parsed.overallScore || 0
       overallPassed.value = !!parsed.overallPassed
+      if (
+        typeof parsed.passingScore === 'number' &&
+        !Number.isNaN(parsed.passingScore) &&
+        parsed.passingScore > 0
+      ) {
+        passingScore.value = parsed.passingScore
+      }
       flashcardsPending.value = !!parsed.flashcardsPending
     } catch (e) {
       console.warn('Failed to parse quiz analysis data from sessionStorage:', e)
+    }
+  }
+
+  if (passingScore.value === null) {
+    try {
+      const settings = await getUserSettings()
+      const configured = settings?.quiz_passing_score
+      if (typeof configured === 'number' && !Number.isNaN(configured) && configured > 0) {
+        passingScore.value = configured
+      } else {
+        console.warn('quiz_passing_score is not configured in user settings')
+      }
+    } catch (err) {
+      console.warn('Failed to load quiz_passing_score from user settings:', err)
     }
   }
 
@@ -642,13 +665,13 @@ const visibleClusters = computed(() => {
 })
 
 function getSubconceptClass(score) {
-  if (score >= 70) return 'val--pass'
+  if (passingScore.value !== null && score >= passingScore.value) return 'val--pass'
   if (score >= 50) return 'val--review'
   return 'val--fail'
 }
 
 function getSubconceptFillClass(score) {
-  if (score >= 70) return 'fill--pass'
+  if (passingScore.value !== null && score >= passingScore.value) return 'fill--pass'
   if (score >= 50) return 'fill--review'
   return 'fill--fail'
 }

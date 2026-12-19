@@ -4,6 +4,7 @@ import (
 	"ai-tutor/internal/db"
 	"ai-tutor/internal/models"
 	"ai-tutor/internal/scheduler"
+	"ai-tutor/internal/utils"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -154,8 +155,9 @@ func (s *StudyService) RecordCardReview(taskID, cardID string, rating int) (int,
 		return 0, fmt.Errorf("rating must be between 1 and 4")
 	}
 
-	return s.withFlashcardTaskTx(taskID, func(tx *sql.Tx) error {
-		if rating != scheduler.Again {
+	keptPending := rating == scheduler.Again
+	remaining, err := s.withFlashcardTaskTx(taskID, func(tx *sql.Tx) error {
+		if !keptPending {
 			if err := s.repo.MarkReviewTaskCardReviewedTx(tx, taskID, cardID); err != nil {
 				return err
 			}
@@ -165,6 +167,10 @@ func (s *StudyService) RecordCardReview(taskID, cardID string, rating int) (int,
 		}
 		return nil
 	})
+	if err == nil {
+		utils.Infof("[REVIEW_SESSION] card_review_outcome taskID=%s cardID=%s rating=%d kept_pending=%t", taskID, cardID, rating, keptPending)
+	}
+	return remaining, err
 }
 
 

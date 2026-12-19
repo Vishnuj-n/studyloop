@@ -738,7 +738,7 @@ async function submitMilestone() {
   submitting.value = true
   error.value = ''
   try {
-    const res = await completeMilestoneExam(taskID.value)
+    const res = await completeMilestoneExam(taskID.value, Number(result.value?.score ?? 0))
     if (res && res.error) {
       error.value = res.error
     } else {

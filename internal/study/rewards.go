@@ -33,9 +33,17 @@ func RollTaskRewards(taskType models.StudyTaskType, quizScore int, isAce bool) (
 		baseXP = 30
 		baseCoins = 8
 
-	case models.StudyTaskTypeMilestoneExam, models.StudyTaskTypeSocraticRemedial:
+	case models.StudyTaskTypeMilestoneExam:
+		// Milestone Exam rewards are strictly tied to passing; failing earns nothing.
+		if !isAce && quizScore <= 0 {
+			return 0, 0, nil
+		}
 		baseXP = 150
 		baseCoins = 35
+
+	case models.StudyTaskTypeSocraticRemedial:
+		// Socratic rescue unlocks the requiz and must not out-reward passing on the first try.
+		return 0, 0, nil
 
 	default:
 		baseXP = 15
@@ -43,9 +51,9 @@ func RollTaskRewards(taskType models.StudyTaskType, quizScore int, isAce bool) (
 	}
 
 	// Probabilistic Gacha Chest Engine:
-	// Achievements & Milestones (Ace, Socratic/Viva, Milestone Exam) get 100% drop with boosted odds.
+	// Achievements & Milestones (Ace, passed Milestone Exam) get 100% drop with boosted odds.
 	// Routine tasks get 30% drop with standard rare odds.
-	isAchievement := isAce || quizScore >= 100 || taskType == models.StudyTaskTypeMilestoneExam || taskType == models.StudyTaskTypeSocraticRemedial
+	isAchievement := isAce || quizScore >= 100 || taskType == models.StudyTaskTypeMilestoneExam
 
 	var box *models.PendingLootBox
 	if isAchievement || rand.Intn(100) < 30 {

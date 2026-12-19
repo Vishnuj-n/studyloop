@@ -117,6 +117,8 @@ func InitSchema(tx *sql.Tx) error {
 			written_question_id TEXT NOT NULL,
 			user_answer TEXT NOT NULL,
 			score INTEGER NOT NULL,
+			attempt_type TEXT NOT NULL DEFAULT 'initial',
+			initial_score INTEGER,
 			feedback TEXT,
 			source_heading TEXT,
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -362,6 +364,25 @@ func InitSchema(tx *sql.Tx) error {
 	// so that all columns referenced by indexes exist on older upgraded databases.
 	if err := RunMigrations(tx); err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
+	}
+
+	// Ensure written_user_answers tracks independent vs assisted attempts on existing DBs.
+	for _, col := range []struct {
+		name string
+		sql  string
+	}{
+		{"attempt_type", "ALTER TABLE written_user_answers ADD COLUMN attempt_type TEXT NOT NULL DEFAULT 'initial'"},
+		{"initial_score", "ALTER TABLE written_user_answers ADD COLUMN initial_score INTEGER"},
+	} {
+		exists, err := columnExists(tx, "written_user_answers", col.name)
+		if err != nil {
+			return fmt.Errorf("failed to check column %s in written_user_answers: %w", col.name, err)
+		}
+		if !exists {
+			if _, err := tx.Exec(col.sql); err != nil {
+				return fmt.Errorf("failed to add column %s to written_user_answers: %w", col.name, err)
+			}
+		}
 	}
 
 	// Create indexes

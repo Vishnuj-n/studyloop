@@ -105,7 +105,7 @@
         v-if="ragEnabled && ragNotebookChapter"
         :to="`/tutor?topic_id=${notebook.topic_id}&notebook_id=${notebook.id}`"
         class="tutor-link-btn"
-        title="Ask Tutor (RAG)"
+        title="Ask Tutor using this notebook"
       >
         <BaseIcon name="sparkles" size="13" />
         <span>Ask Tutor</span>

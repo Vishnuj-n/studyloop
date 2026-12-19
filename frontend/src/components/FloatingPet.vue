@@ -353,7 +353,8 @@ onUnmounted(() => {
   cursor: grab;
   position: relative;
   transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.12));
+  /* Static filter removed: animating .pet-body inside filter: drop-shadow()
+     forces per-frame SVG filter rasterization on the GPU/compositor. */
 }
 
 .pet-avatar-wrapper:hover {
@@ -367,6 +368,7 @@ onUnmounted(() => {
 
 /* Animations */
 .action-idle .pet-body {
+  will-change: transform;
   animation: petBreathe 3s ease-in-out infinite;
 }
 

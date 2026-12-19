@@ -882,12 +882,25 @@ func (s *StudyService) triggerSocraticRescueHandoffTx(
 
 	// Safety transaction: Delete only FSRS cards within the failed task's page range
 	// to protect purity from rote clutter without wiping other reading sessions.
+	var beforeCount, afterCount int
+	if countErr := tx.QueryRow(`SELECT COUNT(*) FROM fsrs_cards WHERE topic_id = ?`, task.TopicID).Scan(&beforeCount); countErr != nil {
+		utils.Warnf("[SOCRATIC_RESCUE] failed to count FSRS cards before cleanup topicID=%s: %v", task.TopicID, countErr)
+	}
 	if task.StartPage > 0 && task.EndPage >= task.StartPage {
 		if err := s.repo.DeleteFSRSCardsByPageRangeTx(tx, task.TopicID, task.StartPage, task.EndPage); err != nil {
 			utils.Warnf("[SOCRATIC_RESCUE] failed to clean up FSRS cards topicID=%s pages=%d-%d: %v — continuing with socratic rescue creation", task.TopicID, task.StartPage, task.EndPage, err)
 		}
 	} else {
 		utils.Warnf("[SOCRATIC_RESCUE] skipping FSRS card cleanup topicID=%s taskID=%s: no valid page range (%d-%d)", task.TopicID, task.ID, task.StartPage, task.EndPage)
+	}
+	if countErr := tx.QueryRow(`SELECT COUNT(*) FROM fsrs_cards WHERE topic_id = ?`, task.TopicID).Scan(&afterCount); countErr != nil {
+		utils.Warnf("[SOCRATIC_RESCUE] failed to count FSRS cards after cleanup topicID=%s: %v", task.TopicID, countErr)
+	} else {
+		deleted := beforeCount - afterCount
+		if deleted < 0 {
+			deleted = 0
+		}
+		utils.Infof("[SOCRATIC_RESCUE] fsrs_cleanup_outcome topicID=%s pages=%d-%d deleted=%d remaining_in_topic=%d", task.TopicID, task.StartPage, task.EndPage, deleted, afterCount)
 	}
 
 

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -245,6 +247,49 @@ func TestResolveLogsDirDevAndProd(t *testing.T) {
 	prodDir := resolveLogsDir()
 	if strings.Contains(prodDir, "dev_data") && !strings.Contains(prodDir, "Studyloop") {
 		t.Fatalf("expected production logs directory to target Studyloop, got: %s", prodDir)
+	}
+}
+
+func TestGenerateAnswerLogsResponseWhenEnabled(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("APPDATA", tmpDir)
+	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("HOME", tmpDir)
+
+	prev := IsPromptLoggingEnabled()
+	SetPromptLoggingEnabled(true)
+	t.Cleanup(func() { SetPromptLoggingEnabled(prev) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"recovered-answer-text"},"finish_reason":"length"}]}`))
+	}))
+	defer srv.Close()
+
+	p := NewProvider(&Config{
+		BaseURL: srv.URL,
+		APIKey:  "test-key",
+		Model:   "test-model",
+	})
+	got, err := p.GenerateAnswer("hello prompt")
+	if err != nil {
+		t.Fatalf("GenerateAnswer failed: %v", err)
+	}
+	if got != "recovered-answer-text" {
+		t.Fatalf("unexpected response: %s", got)
+	}
+
+	logBytes, err := os.ReadFile(filepath.Join(resolveLogsDir(), "llm_prompt.log"))
+	if err != nil {
+		t.Fatalf("expected llm_prompt.log to be written: %v", err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, "--- PROMPT @") || !strings.Contains(logText, "hello prompt") {
+		t.Fatalf("missing prompt entry in log: %s", logText)
+	}
+	if !strings.Contains(logText, "--- RESPONSE @") || !strings.Contains(logText, "finish_reason: length") || !strings.Contains(logText, "recovered-answer-text") || !strings.Contains(logText, "--- END RESPONSE ---") {
+		t.Fatalf("missing response entry in log: %s", logText)
 	}
 }
 

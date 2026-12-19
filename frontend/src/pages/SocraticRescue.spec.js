@@ -5,6 +5,8 @@ import SocraticRescue from './SocraticRescue.vue'
 import * as appApi from '../services/appApi'
 
 const routeQuery = ref({})
+const mockPush = vi.fn()
+const mockReplace = vi.fn()
 
 // Mock services/appApi
 vi.mock('../services/appApi', () => ({
@@ -20,13 +22,15 @@ vi.mock('vue-router', () => ({
     query: routeQuery.value,
   }),
   useRouter: () => ({
-    push: vi.fn(),
+    push: mockPush,
+    replace: mockReplace,
   }),
 }))
 
 describe('SocraticRescue.vue Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     routeQuery.value = {
       topicId: 'topic-123',
       taskId: 'task-456',
@@ -97,5 +101,21 @@ describe('SocraticRescue.vue Integration', () => {
 
     expect(wrapper.find('.error-state').exists()).toBe(true)
     expect(wrapper.find('.error-msg').text()).toContain('Missing required route context')
+  })
+
+  it('resumes straight into in-app tutor when already chosen for this task', async () => {
+    localStorage.setItem('rescue_mode_task-456', 'in_app')
+
+    mount(SocraticRescue)
+    await flushPromises()
+
+    expect(mockReplace).toHaveBeenCalledWith({
+      path: '/tutor',
+      query: {
+        notebook_id: 'notebook-789',
+        topic_id: 'topic-123',
+        taskId: 'task-456',
+      },
+    })
   })
 })

@@ -14,7 +14,7 @@
             class="streak-flame-icon"
             :class="{
               active: streakState.today_completed,
-              warning: isEveningWarning && !streakState.today_completed,
+              reminder: isEveningReminder && !streakState.today_completed,
               shielded: streakState.shield_active,
             }"
             :title="flameTooltip"
@@ -94,21 +94,20 @@ const props = defineProps({
   monthLabel: { type: String, default: '' },
 })
 
-const isEveningWarning = computed(() => {
+const isEveningReminder = computed(() => {
   const hour = new Date().getHours()
   return hour >= 20
 })
 
 const streakIconName = computed(() => {
   if (props.streakState?.shield_active) return 'shield'
-  if (isEveningWarning.value && !props.streakState?.today_completed) return 'alert-triangle'
   return 'flame'
 })
 
 const flameTooltip = computed(() => {
   if (props.streakState?.shield_active) return 'Streak protected by active freeze shield'
   if (props.streakState?.today_completed) return 'Streak active for today!'
-  if (isEveningWarning.value) return 'Warning: Study today before midnight to preserve your streak!'
+  if (isEveningReminder.value) return 'Evening reminder: a quick study session before midnight keeps your streak going.'
   return 'Study today to maintain your streak!'
 })
 </script>
@@ -148,8 +147,9 @@ const flameTooltip = computed(() => {
   animation: pulse-flame 2s infinite ease-in-out;
 }
 
-.streak-flame-icon.warning {
-  animation: pulse-warning 1s infinite ease-in-out;
+.streak-flame-icon.reminder {
+  opacity: 0.85;
+  filter: drop-shadow(0 0 4px rgba(217, 119, 6, 0.35));
 }
 
 @keyframes pulse-flame {
@@ -164,16 +164,6 @@ const flameTooltip = computed(() => {
   100% {
     transform: scale(1);
     filter: drop-shadow(0 0 2px rgba(230, 126, 34, 0.4));
-  }
-}
-
-@keyframes pulse-warning {
-  0%, 100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.25);
-    filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.9));
   }
 }
 

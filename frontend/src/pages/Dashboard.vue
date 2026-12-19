@@ -52,7 +52,7 @@
     <template v-if="loading">
       <article class="card state-card">
         <h2>Loading study workspace...</h2>
-        <p class="muted">Querying SQLite database & syncing with cloud.</p>
+        <p class="muted">Loading your study queue &amp; syncing with cloud.</p>
       </article>
     </template>
 
@@ -189,7 +189,7 @@ async function checkGitHubStarToast() {
       } catch (e) {
         console.error('Failed to parse gamification stats JSON', e)
       }
-      const totalSessions = (stats.reading_sessions || 0) + (stats.quizzes_passed || 0) + (stats.flashcards_reviewed || 0)
+      const totalSessions = (stats.reading_sessions || 0) + (stats.quizzes_passed || 0)
       if (totalSessions >= 5) {
         showGitHubStarToast.value = true
       }

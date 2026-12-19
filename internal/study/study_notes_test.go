@@ -425,3 +425,70 @@ func TestReorderTopicStudyNotes(t *testing.T) {
 		t.Errorf("expected third slot to be 1-10, got %d-%d", afterSlots[2].StartPage, afterSlots[2].EndPage)
 	}
 }
+
+func TestGenerateTopicStudyNoteForRange_ReadingOrder(t *testing.T) {
+	tempDir := t.TempDir()
+	notesDir := filepath.Join(tempDir, "notes")
+	t.Setenv("STUDYLOOP_NOTES_DIR", notesDir)
+
+	dbPath := filepath.Join(tempDir, "test_study_notes_order.db")
+	repo, err := db.Init(dbPath, "")
+	if err != nil {
+		t.Fatalf("failed to init test db: %v", err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+
+	topicID := "topic-order"
+	if err := repo.EnsureTopicWithStatus(topicID, "Causality", "reading"); err != nil {
+		t.Fatalf("failed to create topic: %v", err)
+	}
+	if err := repo.CreateNotebook("nb-order", "Physics", "/tmp/physics.pdf", "pdf", topicID, "hash-order", 10, ""); err != nil {
+		t.Fatalf("failed to create notebook: %v", err)
+	}
+
+	// Intentionally invert ImportanceScore relative to reading order,
+	// and insert two chunks on page 2 with inverted ID vs ImportanceScore.
+	chunks := []struct {
+		id         string
+		text       string
+		importance float64
+		page       int
+	}{
+		{"chunk-c", "Conclusion on page three.", 0.99, 3},
+		{"chunk-b", "Second point on page two.", 0.85, 2},
+		{"chunk-a", "First point on page two.", 0.20, 2},
+		{"chunk-0", "Premise on page one.", 0.10, 1},
+	}
+	for _, c := range chunks {
+		_, err = repo.ExecForTest(
+			`INSERT INTO chunks (id, topic_id, chunk_text, compressed_text, importance_score, page_num) VALUES (?, ?, ?, ?, ?, ?)`,
+			c.id, topicID, c.text, c.text, c.importance, c.page,
+		)
+		if err != nil {
+			t.Fatalf("failed to insert chunk %s: %v", c.id, err)
+		}
+	}
+
+	mockLLM := &mockNotesLLM{
+		dummyLLM: dummyLLM{model: "gpt-4.1-mini"},
+	}
+	svc := &StudyService{
+		repo:            repo,
+		fastLLMProvider: mockLLM,
+	}
+
+	if _, err := svc.GenerateTopicStudyNoteForRange(topicID, "nb-order", 1, 3); err != nil {
+		t.Fatalf("GenerateTopicStudyNoteForRange failed: %v", err)
+	}
+
+	p1 := strings.Index(mockLLM.lastPrompt, "Premise on page one.")
+	p2a := strings.Index(mockLLM.lastPrompt, "First point on page two.")
+	p2b := strings.Index(mockLLM.lastPrompt, "Second point on page two.")
+	p3 := strings.Index(mockLLM.lastPrompt, "Conclusion on page three.")
+	if p1 == -1 || p2a == -1 || p2b == -1 || p3 == -1 {
+		t.Fatalf("expected all chunks in prompt, got:\n%s", mockLLM.lastPrompt)
+	}
+	if !(p1 < p2a && p2a < p2b && p2b < p3) {
+		t.Fatalf("expected reading order (page ASC, ID ASC), got indices p1=%d p2a=%d p2b=%d p3=%d", p1, p2a, p2b, p3)
+	}
+}

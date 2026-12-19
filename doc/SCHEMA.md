@@ -269,6 +269,8 @@ Submitted written responses.
 | `written_question_id` | TEXT NOT NULL | FK → `written_questions(id)` ON DELETE CASCADE |
 | `user_answer` | TEXT NOT NULL | Answer text |
 | `score` | INTEGER NOT NULL | Evaluation score |
+| `attempt_type` | TEXT NOT NULL DEFAULT 'initial' | Attempt classification (`initial` = unassisted, `follow_up` = assisted) |
+| `initial_score` | INTEGER | Unassisted initial score preserved separately on follow-up rows |
 | `feedback` | TEXT | Feedback text |
 | `source_heading` | TEXT | Source heading |
 | `created_at` | TIMESTAMP DEFAULT CURRENT_TIMESTAMP | Submission time |

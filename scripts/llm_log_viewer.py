@@ -72,6 +72,60 @@ def parse_meta(meta_str: str) -> dict[str, Any]:
     return out
 
 
+OUTCOME_LINE_RE = re.compile(
+    r"(?P<tag>fsrs_cards_outcome|fsrs_cleanup_outcome|card_review_outcome)\s+(?P<kv>[^\r\n]+)"
+)
+KV_RE = re.compile(r"([a-zA-Z0-9_]+)=([^\s]+)")
+
+
+def parse_outcome_entries(log_dir: Path, source_label: str) -> list[dict[str, Any]]:
+    """Parse structured outcome lines emitted by Go backend into viewer entries with anomaly flags.
+    # ponytail: parses existing text logs in-place; switch to JSONL only if regex parsing breaks.
+    """
+    entries: list[dict[str, Any]] = []
+    if not log_dir.exists():
+        return entries
+    for log_file in sorted(log_dir.glob("*.log")):
+        text = log_file.read_text(encoding="utf-8", errors="replace")
+        for idx, m in enumerate(OUTCOME_LINE_RE.finditer(text)):
+            tag = m.group("tag")
+            kv = dict(KV_RE.findall(m.group("kv")))
+            anomaly = ""
+            if tag == "fsrs_cards_outcome":
+                gen = int(kv.get("generated", "0") or 0)
+                ins = int(kv.get("inserted", "0") or 0)
+                reu = int(kv.get("reused", "0") or 0)
+                if gen > 0 and ins == 0 and reu == 0:
+                    anomaly = f"TOKEN WASTE: generated={gen} inserted=0 reused=0"
+            elif tag == "fsrs_cleanup_outcome":
+                deleted = int(kv.get("deleted", "0") or 0)
+                remaining = int(kv.get("remaining_in_topic", "0") or 0)
+                if deleted > 0 and remaining == 0 and kv.get("pages", "") not in ("", "0-0"):
+                    anomaly = f"CHECK OVER-DELETION: deleted={deleted} remaining_in_topic=0"
+            elif tag == "card_review_outcome":
+                if kv.get("rating") == "1" and kv.get("kept_pending", "").lower() == "false":
+                    anomaly = "DROPPED LAPSE: rating=Again kept_pending=false"
+            entries.append(
+                {
+                    "id": f"{source_label}-outcome-{log_file.name}-{idx}",
+                    "source": source_label,
+                    "ts": "",
+                    "date": "",
+                    "model": "outcome",
+                    "max_input": 0,
+                    "est_tokens": 0,
+                    "chars": 0,
+                    "category": f"Outcome:{tag}",
+                    "topic": kv.get("topicID", "") or kv.get("taskID", ""),
+                    "page_range": f"p.{kv['pages']}" if kv.get("pages") else "",
+                    "page_count": 0,
+                    "anomaly": anomaly,
+                    "body": m.group(0),
+                }
+            )
+    return entries
+
+
 def parse_log_file(path: Path, source_label: str) -> list[dict[str, Any]]:
     if not path.exists():
         return []
@@ -215,6 +269,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .badge-devdata { background: rgba(52, 211, 153, 0.16); color: var(--devdata); border-color: rgba(52, 211, 153, 0.35); }
   .badge-cat { background: rgba(56, 189, 248, 0.14); color: var(--accent); border-color: rgba(56, 189, 248, 0.3); }
   .badge-page { background: rgba(251, 191, 36, 0.14); color: var(--warn); border-color: rgba(251, 191, 36, 0.3); }
+  .badge-anomaly { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); }
+  .entry.anomaly { border-color: rgba(239, 68, 68, 0.65); }
   .ts { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text); }
   .meta-right { margin-left: auto; font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; }
   .topic-line { width: 100%; font-size: 12px; color: var(--muted); margin-top: 2px; }
@@ -331,6 +387,7 @@ function renderStats(rows) {
     <div class="stat"><b>${byCat['Flashcards'] || 0}</b>Flashcard prompts</div>
     <div class="stat"><b>${byCat['Study Notes'] || 0}</b>Study Note prompts</div>
     <div class="stat"><b>${byCat['Quiz'] || 0}</b>Quiz prompts</div>
+    <div class="stat"><b>${rows.filter(r => r.anomaly).length}</b>Anomalies</div>
     <div class="stat"><b>${escapeHtml(srcSummary)}</b>By source</div>
   `;
 }
@@ -381,14 +438,16 @@ function render() {
   $('list').innerHTML = pageRows.map(e => {
     const srcCls = e.source === 'AppData' ? 'badge-appdata' : 'badge-devdata';
     const pageBadge = e.page_range ? `<span class="badge badge-page">${escapeHtml(e.page_range)}</span>` : '';
+    const anomalyBadge = e.anomaly ? `<span class="badge badge-anomaly">${escapeHtml(e.anomaly)}</span>` : '';
     const topicLine = e.topic ? `<div class="topic-line">${escapeHtml(e.topic)}</div>` : '';
     return `
-      <div class="entry" data-id="${escapeHtml(e.id)}">
+      <div class="entry ${e.anomaly ? 'anomaly' : ''}" data-id="${escapeHtml(e.id)}">
         <div class="entry-head">
           <span class="ts">${escapeHtml(e.ts)}</span>
           <span class="badge ${srcCls}">${escapeHtml(e.source)}</span>
           <span class="badge badge-cat">${escapeHtml(e.category)}</span>
           ${pageBadge}
+          ${anomalyBadge}
           <span class="meta-right">${escapeHtml(e.model)} · ${e.est_tokens} tok · ${e.chars.toLocaleString()} ch</span>
           ${topicLine}
         </div>
@@ -468,8 +527,13 @@ def main() -> int:
     parser.add_argument("--open", action="store_true", help="Open the generated HTML file in the default browser")
     args = parser.parse_args()
 
-    entries = parse_log_file(args.dev_log, "dev_data") + parse_log_file(args.appdata_log, "AppData")
-    entries.sort(key=lambda e: e["ts"], reverse=True)
+    entries = (
+        parse_log_file(args.dev_log, "dev_data")
+        + parse_log_file(args.appdata_log, "AppData")
+        + parse_outcome_entries(args.dev_log.parent, "dev_data")
+        + parse_outcome_entries(args.appdata_log.parent, "AppData")
+    )
+    entries.sort(key=lambda e: (1 if e.get("anomaly") else 0, e["ts"]), reverse=True)
 
     sources_label = f"dev_data ({args.dev_log}), AppData ({args.appdata_log})"
     data_json = json.dumps(entries, ensure_ascii=False).replace("</script>", "<\\/script>")

@@ -209,6 +209,11 @@ onMounted(async () => {
     }
     topicID.value = task.topic_id || ''
     notebookID.value = task.notebook_id || ''
+    // ponytail: resume straight into in-app tutor if already chosen for this task
+    if (localStorage.getItem(`rescue_mode_${taskID.value}`) === 'in_app') {
+      router.replace({ path: '/tutor', query: { notebook_id: notebookID.value, topic_id: topicID.value, taskId: taskID.value } })
+      return
+    }
     startPage.value = Number.parseInt(task.start_page, 10) || 1
     endPage.value = Number.parseInt(task.end_page, 10) || 10
 
@@ -279,6 +284,7 @@ async function copyPromptToClipboard() {
 }
 
 function startInAppTutor() {
+  localStorage.setItem(`rescue_mode_${taskID.value}`, 'in_app')
   router.push({
     path: '/tutor',
     query: {
@@ -305,6 +311,8 @@ async function finishRescueSession() {
         new CustomEvent('study-reward-earned', { detail: { rewards: res.rewards } })
       )
     }
+    localStorage.removeItem(`rescue_mode_${taskID.value}`)
+    localStorage.removeItem(`rescue_chat_${taskID.value}`)
     // Successfully completed! Route directly to the quiz if task id is returned, else fallback to dashboard
     const nextRoute = res?.quiz_task_id ? `/quiz?taskId=${res.quiz_task_id}` : '/dashboard'
     router.push(nextRoute)

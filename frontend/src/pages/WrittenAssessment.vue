@@ -7,6 +7,25 @@
     <!-- Toolbar: notebook selector -->
     <template #toolbar>
       <div class="toolbar-field">
+        <span class="field-label">Question Mode</span>
+        <div class="mode-toggle" role="group" aria-label="Question mode">
+          <button
+            type="button"
+            class="mode-toggle__btn"
+            :class="{ 'is-active': questionMode === 'ai' }"
+            :disabled="loading || scoring"
+            @click="setQuestionMode('ai')"
+          >AI Custom</button>
+          <button
+            type="button"
+            class="mode-toggle__btn"
+            :class="{ 'is-active': questionMode === 'instant' }"
+            :disabled="loading || scoring"
+            @click="setQuestionMode('instant')"
+          >Simple</button>
+        </div>
+      </div>
+      <div class="toolbar-field">
         <label class="field-label" for="wa-notebook-select">Notebook</label>
         <select
           id="wa-notebook-select"
@@ -63,18 +82,10 @@
           >
             {{ loading ? 'Generating…' : 'Generate Question' }}
           </button>
-          <button
-            id="wa-instant-btn"
-            class="ghost-btn"
-            :disabled="!canUseInstantPrompt"
-            @click="useInstantPrompt"
-          >
-            Skip waiting — explain freely
-          </button>
         </div>
 
         <p v-if="loading && !question" class="config-panel__status" role="status" aria-live="polite">
-          Generating your question… You can wait or skip ahead to explain freely.
+          Generating your question…
         </p>
 
         <!-- Error state -->
@@ -94,8 +105,8 @@
       <!-- Active exam: question + answer -->
       <div v-if="question && !result" class="exam-area">
         <!-- Question card -->
-        <article class="question-card">
-          <p class="question-prompt">{{ question.prompt }}</p>
+        <article class="question-card" :class="{ 'is-loading': loading }">
+          <p class="question-prompt">{{ loading ? 'Loading question…' : question.prompt }}</p>
           <div class="question-card__meta">
             <span v-if="question.sourcePageStart > 0 && question.sourcePageEnd > 0" class="source-badge">
               Pages {{ question.sourcePageStart }}–{{ question.sourcePageEnd }}
@@ -245,8 +256,19 @@
           </div>
         </div>
 
-        <!-- eslint-disable-next-line vue/no-v-html -->
-        <div v-else class="result-panel__feedback" v-html="renderedFeedback"></div>
+        <div v-else class="result-panel__feedback-wrap">
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <div class="result-panel__feedback" v-html="renderedFeedbackMain"></div>
+          <details
+            v-if="renderedExpectedAnswer"
+            class="expected-answer-details"
+            :open="(result.score ?? 0) < 8"
+          >
+            <summary>Compare with model answer</summary>
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div class="result-panel__feedback" v-html="renderedExpectedAnswer"></div>
+          </details>
+        </div>
 
         <p v-if="!showFollowUpProbe && remediationStatusMessage" class="remediation-status-msg">
           {{ remediationStatusMessage }}
@@ -275,7 +297,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseIcon from '../components/BaseIcon.vue'
 import {
@@ -308,6 +330,11 @@ const feedbackRevealed = ref(false)
 const taskCompleted = ref(false)
 const flashcardError = ref(false)
 const instantPromptIndex = ref(0)
+const questionMode = ref(
+  typeof localStorage !== 'undefined' && localStorage.getItem('examiner_prompt_mode') === 'instant'
+    ? 'instant'
+    : 'ai'
+)
 const result = ref(null)
 let generateRequestToken = 0
 
@@ -344,7 +371,31 @@ function persistSessionState() {
   }
 }
 
+let persistTimer = null
+
+function schedulePersistSessionState() {
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+  }
+  persistTimer = setTimeout(() => {
+    persistTimer = null
+    persistSessionState()
+  }, 250)
+}
+
+function flushPersistSessionState() {
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+    persistSessionState()
+  }
+}
+
 function clearSessionState() {
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+  }
   if (!sessionStorageKey.value || typeof sessionStorage === 'undefined') return
   try {
     sessionStorage.removeItem(sessionStorageKey.value)
@@ -378,10 +429,14 @@ function restoreSessionState() {
 watch(
   [question, userAnswer, followUpAnswer, feedbackRevealed, result, taskCompleted],
   () => {
-    persistSessionState()
+    schedulePersistSessionState()
   },
   { deep: true }
 )
+
+onBeforeUnmount(() => {
+  flushPersistSessionState()
+})
 
 const INSTANT_PROMPTS = [
   "Assume you're teaching me this section from scratch—explain how it works in your own words.",
@@ -455,14 +510,7 @@ const dashboardButtonLabel = computed(() => {
 
 const canSubmit = computed(() => userAnswer.value.trim().length > 0 && !scoring.value)
 
-const showFollowUpProbe = computed(
-  () =>
-    !!result.value &&
-    !result.value.followUpUsed &&
-    !feedbackRevealed.value &&
-    result.value.score < 8 &&
-    Boolean(result.value.probeQuestion)
-)
+const showFollowUpProbe = computed(() => false)
 
 const canSubmitFollowUp = computed(() => followUpAnswer.value.trim().length > 0 && !scoring.value)
 
@@ -479,9 +527,22 @@ const scoreClass = computed(() => {
   return 'score--low'
 })
 
-const renderedFeedback = computed(() => {
-  if (!result.value?.feedback) return ''
-  return renderMarkdown(result.value.feedback)
+const feedbackParts = computed(() => {
+  const raw = result.value?.feedback || ''
+  const match = raw.match(/###\s*Expected Answer\s*\n([\s\S]*)$/i)
+  if (!match) return { main: raw, expected: '' }
+  return {
+    main: raw.slice(0, match.index).trim(),
+    expected: match[1].trim(),
+  }
+})
+
+const renderedFeedbackMain = computed(() => {
+  return feedbackParts.value.main ? renderMarkdown(feedbackParts.value.main) : ''
+})
+
+const renderedExpectedAnswer = computed(() => {
+  return feedbackParts.value.expected ? renderMarkdown(feedbackParts.value.expected) : ''
 })
 
 const sttShortcut = computed(() => {
@@ -539,7 +600,11 @@ onMounted(async () => {
     if (isAutoGenerate && selectedNotebookID.value) {
       await router.replace({ query: { ...route.query, autoGenerate: undefined } })
       if (!restored) {
-        await generate(false)
+        if (questionMode.value === 'instant') {
+          await useInstantPrompt()
+        } else {
+          await generate(false)
+        }
       }
     }
   } catch {
@@ -606,7 +671,6 @@ async function generate(isRetry = false) {
   const reqToken = ++generateRequestToken
   error.value = ''
   flashcardError.value = false
-  question.value = null
   result.value = null
   if (!isRetry) userAnswer.value = ''
   loading.value = true
@@ -619,6 +683,7 @@ async function generate(isRetry = false) {
     )
     if (reqToken !== generateRequestToken) return
     if (res.error) {
+      question.value = null
       error.value = res.error
       return
     }
@@ -635,6 +700,7 @@ async function generate(isRetry = false) {
     }
   } catch (e) {
     if (reqToken !== generateRequestToken) return
+    question.value = null
     error.value = e?.message ?? 'Exam generation failed.'
   } finally {
     if (reqToken === generateRequestToken) {
@@ -645,12 +711,29 @@ async function generate(isRetry = false) {
 
 const scrollToTop = () => document.querySelector('.content-shell')?.scrollTo({ top: 0, behavior: 'smooth' })
 
+async function setQuestionMode(mode) {
+  if (questionMode.value === mode) return
+  questionMode.value = mode
+  await onQuestionModeChange()
+}
+
+async function onQuestionModeChange() {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('examiner_prompt_mode', questionMode.value)
+  }
+  if (result.value || userAnswer.value.trim() || !selectedNotebookID.value) return
+  if (questionMode.value === 'instant') {
+    await useInstantPrompt()
+  } else {
+    await generate(false)
+  }
+}
+
 async function useInstantPrompt() {
   if (!canUseInstantPrompt.value) return
   const reqToken = ++generateRequestToken
   error.value = ''
   flashcardError.value = false
-  question.value = null
   result.value = null
   userAnswer.value = ''
   followUpAnswer.value = ''
@@ -667,6 +750,7 @@ async function useInstantPrompt() {
     )
     if (reqToken !== generateRequestToken) return
     if (res.error) {
+      question.value = null
       error.value = res.error
       return
     }
@@ -869,7 +953,7 @@ function reset() {
   color: var(--on-surface);
   cursor: pointer;
   transition: border-color 0.15s ease;
-  max-width: 220px;
+  max-width: 280px;
 }
 
 .ghost-select:focus {
@@ -885,8 +969,45 @@ function reset() {
 /* ── Tab content ──────────────────────────────── */
 .tab-content {
   display: grid;
-  gap: 16px;
+  gap: 20px;
   animation: fadeIn 0.18s ease;
+}
+
+.mode-toggle {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline-variant);
+  gap: 2px;
+}
+
+.mode-toggle__btn {
+  border: none;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-text);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.mode-toggle__btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.mode-toggle__btn.is-active {
+  background: var(--surface-container-high, var(--surface-container));
+  color: var(--on-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.mode-toggle__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 @keyframes fadeIn {
@@ -986,21 +1107,28 @@ function reset() {
   gap: 16px;
 }
 
-/* Question card: lowest surface to "pop" */
+/* Question card: tonal elevation + left accent */
+.question-card.is-loading .question-prompt {
+  color: var(--muted-text);
+}
+
 .question-card {
-  background: var(--surface-container-lowest);
-  border-radius: 16px;
-  padding: 24px;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  border-radius: 14px;
+  padding: 24px 28px;
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 
 .question-prompt {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-family: 'Manrope', sans-serif;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
   color: var(--on-surface);
-  line-height: 1.6;
+  line-height: 1.45;
 }
 
 .source-badge {
@@ -1020,11 +1148,10 @@ function reset() {
 .stt-tip {
   display: flex;
   align-items: center;
-  gap: 10px;
-  background: var(--surface-container-low);
-  border-radius: 12px;
-  padding: 10px 14px;
-  font-size: 13px;
+  gap: 8px;
+  background: transparent;
+  padding: 2px 2px 0;
+  font-size: 12.5px;
   color: var(--muted-text);
 }
 
@@ -1063,23 +1190,24 @@ function reset() {
 
 .ghost-textarea {
   width: 100%;
-  padding: 14px 16px;
-  background: var(--surface-container-lowest);
+  padding: 18px 20px;
+  background: var(--surface-container-low);
   border: 1px solid var(--outline-variant);
-  border-radius: 16px;
+  border-radius: 14px;
   font: inherit;
-  font-size: 15px;
+  font-size: 15.5px;
   color: var(--on-surface);
   resize: vertical;
-  line-height: 1.6;
+  line-height: 1.65;
   box-sizing: border-box;
-  transition: border-color 0.15s ease;
-  min-height: 160px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  min-height: 180px;
 }
 
 .ghost-textarea:focus {
   outline: none;
   border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
 }
 
 .ghost-textarea:disabled {
@@ -1090,7 +1218,10 @@ function reset() {
 .form-footer {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--outline-variant);
   flex-wrap: wrap;
 }
 
@@ -1200,6 +1331,43 @@ function reset() {
 }
 .score--low .score-num {
   color: #dc2626;
+}
+
+.result-panel__feedback-wrap {
+  display: grid;
+  gap: 12px;
+}
+
+.expected-answer-details {
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: var(--surface-container-low);
+}
+
+.expected-answer-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-text);
+  list-style: none;
+}
+
+.expected-answer-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.expected-answer-details summary::before {
+  content: '▸ ';
+}
+
+.expected-answer-details[open] summary::before {
+  content: '▾ ';
+}
+
+.expected-answer-details[open] summary {
+  margin-bottom: 8px;
+  color: var(--on-surface);
 }
 
 .result-panel__feedback {

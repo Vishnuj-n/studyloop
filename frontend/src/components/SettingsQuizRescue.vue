@@ -8,7 +8,10 @@
       Choose what happens when you fail a quiz so you can recover gaps without getting stuck.
     </p>
 
-    <fieldset class="form-group fieldset-reset">
+    <fieldset
+      class="form-group fieldset-reset"
+      :disabled="disabled"
+    >
       <legend class="sr-only">Quiz Failure Rescue Strategy</legend>
       <div class="strategy-options">
         <label

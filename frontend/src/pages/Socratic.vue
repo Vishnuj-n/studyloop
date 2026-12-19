@@ -32,10 +32,18 @@ v-model:notebook-id="selectedNotebookID" v-model:topic-id="selectedTopicID"
           @change-topic="handleTopicChange" />
 
         <div class="chat-header-actions">
-          <router-link to="/settings" class="clear-btn-slim" title="Change AI Tutor Style in Settings">
-            <BaseIcon name="settings" size="14" />
-            <span>Tutor Style</span>
-          </router-link>
+          <!-- ponytail: native <select> right in the Tutor toolbar instead of jumping to Settings -->
+          <select
+            v-model="tutorStyle"
+            class="clear-btn-slim"
+            aria-label="Tutor style"
+            title="AI Tutor Interaction Style"
+            @change="saveTutorStyle"
+          >
+            <option value="socratic">Socratic Guide</option>
+            <option value="direct">Direct &amp; Concise</option>
+            <option value="detailed">Step-by-Step</option>
+          </select>
 
           <button
 type="button" class="clear-btn-slim" :disabled="isRescueMode" title="Clear chat history"
@@ -183,13 +191,14 @@ v-if="!isLoading" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="c
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseIcon from '../components/BaseIcon.vue'
 import NotebookTopicSelector from '../components/NotebookTopicSelector.vue'
 import {
   askSocratic,
   getUserSettings,
+  updateUserSettings,
   completeRescue,
   activateTask,
   getTaskContext,
@@ -199,6 +208,8 @@ import { renderMarkdown } from '../services/markdown'
 const route = useRoute()
 const router = useRouter()
 const ragEntireNotebookEnabled = ref(true)
+const loadedSettings = ref(null)
+const tutorStyle = ref('socratic')
 
 const selectedTopicID = ref('')
 const selectedNotebookID = ref('')
@@ -214,6 +225,15 @@ const completingRescue = ref(false)
 const copiedMessageId = ref(null)
 const retryingMessageId = ref(null)
 const showCitationPopover = ref(null)
+watch(
+  messages,
+  (val) => {
+    if (taskId.value) {
+      localStorage.setItem(`rescue_chat_${taskId.value}`, JSON.stringify(val))
+    }
+  },
+  { deep: true }
+)
 let hideCitationPopoverTimer = null
 
 const effectiveTopicID = computed(() => {
@@ -259,7 +279,7 @@ const selectionHint = computed(() => {
     if (ragEntireNotebookEnabled.value) {
       return 'Current retrieval scope: Entire Book'
     }
-    return 'Choose a topic to run RAG.'
+    return 'Choose a topic to search in your textbook.'
   }
 
   return 'Current retrieval scope: Selected Topic'
@@ -267,6 +287,13 @@ const selectionHint = computed(() => {
 
 onMounted(async () => {
   if (taskId.value) {
+    // ponytail: restore rescue chat across Dashboard navigation without a DB migration
+    try {
+      const saved = localStorage.getItem(`rescue_chat_${taskId.value}`)
+      if (saved) messages.value = JSON.parse(saved)
+    } catch (err) {
+      console.warn('Failed to restore rescue chat:', err)
+    }
     try {
       const activate = await activateTask(taskId.value)
       if (activate?.error && activate.error !== 'ErrTaskNotPending') {
@@ -292,8 +319,12 @@ onMounted(async () => {
 
   try {
     const res = await getUserSettings()
-    if (res && typeof res.rag_entire_notebook !== 'undefined') {
-      ragEntireNotebookEnabled.value = res.rag_entire_notebook
+    if (res) {
+      loadedSettings.value = res
+      if (typeof res.rag_entire_notebook !== 'undefined') {
+        ragEntireNotebookEnabled.value = res.rag_entire_notebook
+      }
+      tutorStyle.value = res.tutor_style || 'socratic'
     }
   } catch (err) {
     console.error('Failed to load user settings in Tutor:', err)
@@ -319,6 +350,22 @@ function handleTopicChange() {
 
 function handleNotebookChange() {
   globalError.value = ''
+}
+
+async function saveTutorStyle() {
+  if (!loadedSettings.value) return
+  globalError.value = ''
+  try {
+    const next = { ...loadedSettings.value, tutor_style: tutorStyle.value }
+    const res = await updateUserSettings(next)
+    if (res?.error) {
+      globalError.value = res.error
+      return
+    }
+    loadedSettings.value = next
+  } catch (err) {
+    globalError.value = `Failed to save tutor style: ${err.message || err}`
+  }
 }
 
 function clearConversation() {
@@ -571,6 +618,8 @@ async function finishRescue() {
         new CustomEvent('study-reward-earned', { detail: { rewards: res.rewards } })
       )
     }
+    localStorage.removeItem(`rescue_mode_${taskId.value}`)
+    localStorage.removeItem(`rescue_chat_${taskId.value}`)
     const nextRoute = res?.quiz_task_id ? `/quiz?taskId=${res.quiz_task_id}` : '/dashboard'
     router.push(nextRoute)
   } catch (err) {

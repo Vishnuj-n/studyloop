@@ -155,3 +155,54 @@ func TestTodayPlanReflectsRemainingReviewCardsAfterPartialReview(t *testing.T) {
 	}
 }
 
+func TestCompleteMilestoneExam_WiresScoreAndTiesRewards(t *testing.T) {
+	app := newTestApp(t)
+
+	if err := app.repo.EnsureTopic("topic-ms-app", "Topic MS"); err != nil {
+		t.Fatalf("EnsureTopic failed: %v", err)
+	}
+	if err := app.repo.CreateNotebook("nb-ms-app", "NB MS", "/path", "pdf", "topic-ms-app", "", 1, ""); err != nil {
+		t.Fatalf("CreateNotebook failed: %v", err)
+	}
+	// Failing score (50 < default 70) -> no rewards
+	if err := app.repo.InsertStudyTask(models.StudyQueueTask{
+		ID:         "ms-app-fail",
+		NotebookID: "nb-ms-app",
+		TopicID:    "topic-ms-app",
+		TaskType:   models.StudyTaskTypeMilestoneExam,
+		Status:     models.StudyTaskStatusActive,
+		StartPage:  1,
+		EndPage:    5,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask fail task failed: %v", err)
+	}
+	failRes := app.CompleteMilestoneExam("ms-app-fail", 50)
+	if failRes["error"] != nil {
+		t.Fatalf("CompleteMilestoneExam(fail) unexpected error: %v", failRes["error"])
+	}
+	if failRes["rewards"] != (*models.RewardPayload)(nil) && failRes["rewards"] != nil {
+		t.Fatalf("expected nil rewards on failed milestone exam, got %#v", failRes["rewards"])
+	}
+
+	// Passing score (85 >= default 70) -> positive rewards
+	if err := app.repo.InsertStudyTask(models.StudyQueueTask{
+		ID:         "ms-app-pass",
+		NotebookID: "nb-ms-app",
+		TopicID:    "topic-ms-app",
+		TaskType:   models.StudyTaskTypeMilestoneExam,
+		Status:     models.StudyTaskStatusActive,
+		StartPage:  1,
+		EndPage:    5,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask pass task failed: %v", err)
+	}
+	passRes := app.CompleteMilestoneExam("ms-app-pass", 85)
+	if passRes["error"] != nil {
+		t.Fatalf("CompleteMilestoneExam(pass) unexpected error: %v", passRes["error"])
+	}
+	rewards, ok := passRes["rewards"].(*models.RewardPayload)
+	if !ok || rewards == nil || rewards.XPEarned <= 0 {
+		t.Fatalf("expected positive rewards on passing milestone exam, got %#v", passRes["rewards"])
+	}
+}
+

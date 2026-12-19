@@ -9,7 +9,7 @@ import (
 	"ai-tutor/internal/models"
 )
 
-const diagnosticPromptSystem = `You are an expert diagnostic AI tutor.
+const diagnosticPromptSystemTemplate = `You are an expert diagnostic AI tutor.
 Analyze the following set of missed multiple-choice assessment questions to identify the underlying conceptual breakdown and pattern of misunderstanding.
 
 Respond ONLY with valid JSON matching this exact structure:
@@ -29,8 +29,22 @@ Respond ONLY with valid JSON matching this exact structure:
 Rules:
 - Do not output markdown code fences (like ` + "```json" + `). Output pure JSON.
 - Synthesize the shared root cause across the questions rather than just repeating each answer.
-- "status" in sub_concepts can be "Vulnerable" (score < 50), "Needs Review" (50-70), or "Mastered" (> 70).
+- "status" in sub_concepts must match mastery_score: "Vulnerable" (score < 50), "Needs Review" (50 <= score < %d), or "Mastered" (score >= %d).
 `
+
+func buildDiagnosticPromptSystem(passingScore int) string {
+	return fmt.Sprintf(diagnosticPromptSystemTemplate, passingScore, passingScore)
+}
+
+func expectedSubConceptStatus(score, passingScore int) string {
+	if score >= passingScore {
+		return "Mastered"
+	}
+	if score < 50 {
+		return "Vulnerable"
+	}
+	return "Needs Review"
+}
 
 // AnalyzeQuizFailure performs an LLM-based root-cause analysis on a set of missed quiz questions.
 func (s *StudyService) AnalyzeQuizFailure(bookContent string, failedQuestions []models.FailedQuestionDetail) (*models.QuizDiagnosticResult, error) {
@@ -52,6 +66,14 @@ func (s *StudyService) AnalyzeQuizFailure(bookContent string, failedQuestions []
 	if s.fastLLMProvider == nil {
 		return nil, fmt.Errorf("fast LLM provider not initialized")
 	}
+	if s.repo == nil {
+		return nil, fmt.Errorf("repository not initialized")
+	}
+	passingScore, err := s.resolvePassingScore("")
+	if err != nil {
+		return nil, err
+	}
+	promptSystem := buildDiagnosticPromptSystem(passingScore)
 
 	// Build questions portion first to calculate available token budget for reference material
 	var questionsBuilder strings.Builder
@@ -66,7 +88,7 @@ func (s *StudyService) AnalyzeQuizFailure(bookContent string, failedQuestions []
 	questionsText := questionsBuilder.String()
 
 	// Measure baseline prompt overhead (instructions + questions)
-	basePromptOverhead := diagnosticPromptSystem + "\n\n" + questionsText
+	basePromptOverhead := promptSystem + "\n\n" + questionsText
 	limits := s.fastLLMProvider.GetLimits()
 	overheadTokens, err := embeddings.CountTokens(basePromptOverhead)
 	if err != nil {
@@ -89,7 +111,7 @@ func (s *StudyService) AnalyzeQuizFailure(bookContent string, failedQuestions []
 	}
 
 	var promptBuilder strings.Builder
-	promptBuilder.WriteString(diagnosticPromptSystem)
+	promptBuilder.WriteString(promptSystem)
 	promptBuilder.WriteString("\n\n")
 
 	if trimmedBookContent != "" {
@@ -111,14 +133,14 @@ func (s *StudyService) AnalyzeQuizFailure(bookContent string, failedQuestions []
 		return nil, fmt.Errorf("failed to parse diagnostic JSON: %w (raw response: %s)", err, rawResponse)
 	}
 
-	if err := validateQuizDiagnosticResult(&result); err != nil {
+	if err := validateQuizDiagnosticResult(&result, passingScore); err != nil {
 		return nil, fmt.Errorf("invalid diagnostic response: %w", err)
 	}
 
 	return &result, nil
 }
 
-func validateQuizDiagnosticResult(r *models.QuizDiagnosticResult) error {
+func validateQuizDiagnosticResult(r *models.QuizDiagnosticResult, passingScore int) error {
 	if r == nil {
 		return fmt.Errorf("result is nil")
 	}
@@ -142,6 +164,10 @@ func validateQuizDiagnosticResult(r *models.QuizDiagnosticResult) error {
 		case "Mastered", "Needs Review", "Vulnerable":
 		default:
 			return fmt.Errorf("sub_concept[%d] unsupported status %q", i, sc.Status)
+		}
+		expectedStatus := expectedSubConceptStatus(sc.MasteryScore, passingScore)
+		if sc.Status != expectedStatus {
+			return fmt.Errorf("sub_concept[%d] status %q does not match mastery_score %d (expected %q for passing_score %d)", i, sc.Status, sc.MasteryScore, expectedStatus, passingScore)
 		}
 	}
 	return nil

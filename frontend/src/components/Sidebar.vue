@@ -343,6 +343,7 @@ const topItems = [
   background: color-mix(in srgb, #d97706 15%, var(--surface-container-low));
   color: #b45309;
   border: 1px solid var(--outline-variant);
+  box-shadow: 0 0 6px 1px rgba(251, 191, 36, 0.2);
   animation: chest-pulse 2.4s infinite ease-in-out;
   display: inline-flex;
   align-items: center;
@@ -353,11 +354,11 @@ const topItems = [
 @keyframes chest-pulse {
   0%, 100% {
     transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.3);
+    opacity: 1;
   }
   50% {
     transform: scale(1.05);
-    box-shadow: 0 0 8px 2px rgba(251, 191, 36, 0.25);
+    opacity: 0.85;
   }
 }
 
