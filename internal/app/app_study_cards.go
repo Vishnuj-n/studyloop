@@ -14,13 +14,14 @@ import (
 
 // CompleteMilestoneExam completes an active MILESTONE_EXAM task via Unified Transition Router.
 // ponytail: simplest way to complete milestone task with no flashcard generation.
-func (a *App) CompleteMilestoneExam(taskID string) map[string]interface{} {
+func (a *App) CompleteMilestoneExam(taskID string, score int) map[string]interface{} {
 	if a.studyService == nil {
 		return map[string]interface{}{"error": errStudyServiceNotInitialized}
 	}
 	res, err := a.studyService.TransitionTask(context.Background(), studypkg.TransitionRequest{
 		TaskID: taskID,
 		Event:  studypkg.EventCompleteMilestoneExam,
+		Score:  score,
 	})
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}

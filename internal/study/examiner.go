@@ -492,14 +492,16 @@ Student answer: %s`, probeThreshold, probeThreshold, probeThreshold, sourceBlock
 		}
 	}()
 
-	writtenAnswer := models.WrittenAnswer{
+	writtenAnswer := db.WrittenAnswerRecord{
 		QuestionID:    question.ID,
 		Score:         score,
+		AttemptType:   "initial",
+		InitialScore:  &score,
 		Feedback:      strings.TrimSpace(parsed.Feedback),
 		UserAnswer:    userAnswer,
 		SourceHeading: question.SourceHeading,
 	}
-	if err := s.repo.SaveWrittenAnswerTx(tx, writtenAnswer); err != nil {
+	if err := s.repo.SaveWrittenAnswerAttemptTx(tx, writtenAnswer); err != nil {
 		return map[string]interface{}{"error": "failed to save written answer: " + err.Error()}
 	}
 	if err := tx.Commit(); err != nil {
@@ -511,6 +513,7 @@ Student answer: %s`, probeThreshold, probeThreshold, probeThreshold, sourceBlock
 		"question_id":       question.ID,
 		"prompt":            question.Prompt,
 		"score":             score,
+		"attempt_type":      "initial",
 		"passing_score":     passingScore,
 		"feedback":          strings.TrimSpace(parsed.Feedback),
 		"probe_hint":        probeHint,
@@ -594,6 +597,12 @@ Attempt 2 (Follow-up / Clarification): %s`, sourceBlock, question.Prompt, initia
 	}
 	score := *parsed.Score
 
+	var initialScore *int
+	if initAns, initErr := s.repo.GetInitialWrittenAnswerByQuestionID(question.ID); initErr == nil && initAns != nil {
+		v := initAns.Score
+		initialScore = &v
+	}
+
 	combinedAnswer := initialAnswer + "\n\n[Follow-up]\n" + followUpAnswer
 	tx, err := s.repo.Begin()
 	if err != nil {
@@ -606,14 +615,16 @@ Attempt 2 (Follow-up / Clarification): %s`, sourceBlock, question.Prompt, initia
 		}
 	}()
 
-	writtenAnswer := models.WrittenAnswer{
+	writtenAnswer := db.WrittenAnswerRecord{
 		QuestionID:    question.ID,
 		Score:         score,
+		AttemptType:   "follow_up",
+		InitialScore:  initialScore,
 		Feedback:      strings.TrimSpace(parsed.Feedback),
 		UserAnswer:    combinedAnswer,
 		SourceHeading: question.SourceHeading,
 	}
-	if err := s.repo.SaveWrittenAnswerTx(tx, writtenAnswer); err != nil {
+	if err := s.repo.SaveWrittenAnswerAttemptTx(tx, writtenAnswer); err != nil {
 		return map[string]interface{}{"error": "failed to save follow-up written answer: " + err.Error()}
 	}
 	if err := tx.Commit(); err != nil {
@@ -621,15 +632,20 @@ Attempt 2 (Follow-up / Clarification): %s`, sourceBlock, question.Prompt, initia
 	}
 	committed = true
 
-	return map[string]interface{}{
+	resp := map[string]interface{}{
 		"question_id":       question.ID,
 		"prompt":            question.Prompt,
 		"score":             score,
+		"attempt_type":      "follow_up",
 		"feedback":          strings.TrimSpace(parsed.Feedback),
 		"source_page_start": question.SourcePageStart,
 		"source_page_end":   question.SourcePageEnd,
 		"source_heading":    question.SourceHeading,
 	}
+	if initialScore != nil {
+		resp["initial_score"] = *initialScore
+	}
+	return resp
 }
 
 // CompleteExaminerTask completes a queued examiner_only check task using the latest
@@ -653,7 +669,7 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		return map[string]interface{}{"error": fmt.Sprintf("task %s is not active (status=%s)", taskID, task.Status)}
 	}
 
-	latestAnswer, err := s.repo.GetLatestWrittenAnswerByQuestionID(questionID)
+	latestAnswer, err := s.repo.GetLatestWrittenAnswerAttemptByQuestionID(questionID)
 	if err != nil {
 		return map[string]interface{}{"error": "failed to load written answer: " + err.Error()}
 	}
@@ -664,12 +680,30 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		return map[string]interface{}{"error": fmt.Sprintf("invalid persisted score %d for question %s", latestAnswer.Score, questionID)}
 	}
 
+	// Preserve the unassisted initial score for mastery/pass evaluation so a
+	// follow-up assisted turn cannot silently overwrite the independent score.
+	isAssisted := latestAnswer.AttemptType == "follow_up"
+	initialScore := latestAnswer.Score
+	if isAssisted {
+		if initAns, initErr := s.repo.GetInitialWrittenAnswerByQuestionID(questionID); initErr == nil && initAns != nil {
+			if initAns.Score < 1 || initAns.Score > 10 {
+				return map[string]interface{}{"error": fmt.Sprintf("invalid persisted initial score %d for question %s", initAns.Score, questionID)}
+			}
+			initialScore = initAns.Score
+		} else if latestAnswer.InitialScore != nil {
+			if *latestAnswer.InitialScore < 1 || *latestAnswer.InitialScore > 10 {
+				return map[string]interface{}{"error": fmt.Sprintf("invalid persisted initial score %d for question %s", *latestAnswer.InitialScore, questionID)}
+			}
+			initialScore = *latestAnswer.InitialScore
+		}
+	}
+
 	passingScore, err := s.resolvePassingScore(task.PayloadJSON)
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
 
-	percent := latestAnswer.Score * 10
+	percent := initialScore * 10
 	passed := percent >= passingScore
 
 	isRescueRequiz := false
@@ -778,9 +812,12 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		}
 	}
 
-	return map[string]interface{}{
+	resp := map[string]interface{}{
 		"task_id":            task.ID,
 		"score":              percent,
+		"initial_score":      percent,
+		"attempt_type":       latestAnswer.AttemptType,
+		"is_assisted":        isAssisted,
 		"passed":             passed,
 		"passing_score":      passingScore,
 		"flashcards_pending": passed && task.TopicID != "" && task.NotebookID != "",
@@ -788,4 +825,8 @@ func (s *StudyService) CompleteExaminerTask(taskID, questionID string) map[strin
 		"follow_up_task_id":  followUpTaskID,
 		"rewards":            rewards,
 	}
+	if isAssisted {
+		resp["follow_up_score"] = latestAnswer.Score * 10
+	}
+	return resp
 }

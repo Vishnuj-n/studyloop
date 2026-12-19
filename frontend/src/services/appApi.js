@@ -386,8 +386,8 @@ export function completeRescue(taskID) {
   return appBridge().CompleteRescue(taskID)
 }
 
-export function completeMilestoneExam(taskID) {
-  return appBridge().CompleteMilestoneExam(taskID)
+export function completeMilestoneExam(taskID, score) {
+  return appBridge().CompleteMilestoneExam(taskID, score)
 }
 
 export function getFlashcardDueTimeline(timezoneOffsetMinutes) {
