@@ -10,8 +10,7 @@
 
     <fieldset
       class="form-group fieldset-reset"
-      :class="{ 'fieldset-disabled': settings.quiz_synthesis_mode === 'examiner_only' }"
-      :disabled="disabled || settings.quiz_synthesis_mode === 'examiner_only'"
+      :disabled="disabled"
     >
       <legend class="sr-only">Quiz Failure Rescue Strategy</legend>
       <div class="strategy-options">
@@ -24,7 +23,7 @@
             type="radio"
             name="default_remedial_strategy"
             value="CLASSIC"
-            :disabled="disabled || settings.quiz_synthesis_mode === 'examiner_only'"
+            :disabled="disabled"
             style="cursor: pointer"
           />
           <div class="option-content">
@@ -45,7 +44,7 @@
             type="radio"
             name="default_remedial_strategy"
             value="FAST"
-            :disabled="disabled || settings.quiz_synthesis_mode === 'examiner_only'"
+            :disabled="disabled"
             style="cursor: pointer"
           />
           <div class="option-content">
@@ -56,13 +55,6 @@
           </div>
         </label>
       </div>
-      <p
-        v-if="settings.quiz_synthesis_mode === 'examiner_only'"
-        class="hint"
-        style="margin-top: 8px;"
-      >
-        Not used while Examiner Only is selected — missed concepts get a 1-turn follow-up probe in the examiner.
-      </p>
     </fieldset>
 
     <fieldset

@@ -7,6 +7,7 @@ opened strictly read-only via SQLite URI mode=ro.
 
 from __future__ import annotations
 
+import argparse
 import os
 import sqlite3
 import sys
@@ -50,15 +51,16 @@ def print_table(rows: Iterable[sqlite3.Row], headers: list[str]) -> None:
         print(fmt.format(*r))
 
 
-def check_db(db_path: Path) -> None:
+def check_db(db_path: Path) -> int:
     print("=" * 72)
     print(f"DB: {db_path}")
     print("=" * 72)
 
     if not db_path.exists():
         print("  [SKIP] File not found.\n")
-        return
+        return 0
 
+    violations = 0
     conn = connect_readonly(db_path)
     try:
         cur = conn.cursor()
@@ -93,6 +95,7 @@ def check_db(db_path: Path) -> None:
             """
         )
         rows = cur.fetchall()
+        violations += len(rows)
         print(f"  count={len(rows)}")
         print_table(rows, ["topic_id", "title", "completed_readings", "fsrs_cards"])
 
@@ -126,6 +129,7 @@ def check_db(db_path: Path) -> None:
             """
         )
         rows = cur.fetchall()
+        violations += len(rows)
         print(f"  count={len(rows)}")
         print_table(rows, ["notebook_id", "title", "completed_readings", "fsrs_cards", "ratio"])
 
@@ -150,6 +154,7 @@ def check_db(db_path: Path) -> None:
             """
         )
         null_chunk_count = cur.fetchone()["cnt"]
+        violations += len(orphan_rows)
         print(f"  missing_chunk_ref_count={len(orphan_rows)} null_or_empty_source_chunk_id_count={null_chunk_count}")
         print_table(orphan_rows[:20], ["id", "topic_id", "source_chunk_id"])
         if len(orphan_rows) > 20:
@@ -169,6 +174,7 @@ def check_db(db_path: Path) -> None:
             """
         )
         bad_scores = cur.fetchall()
+        violations += len(bad_scores)
         print(f"  count={len(bad_scores)}")
         print_table(bad_scores, ["source_table", "id", "score"])
 
@@ -192,13 +198,23 @@ def check_db(db_path: Path) -> None:
         pending_count = cur.fetchone()["cnt"]
         print(f"  again_ratings={again_count} pending_review_cards={pending_count}")
         print()
+        return violations
     finally:
         conn.close()
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Read-only SQLite health check for Studyloop databases.")
+    parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any invariant violation is found.")
+    args = parser.parse_args()
+
+    total_violations = 0
     for db_path in candidate_dbs():
-        check_db(db_path)
+        total_violations += check_db(db_path)
+
+    if args.strict and total_violations > 0:
+        print(f"[STRICT] Failing with {total_violations} total violation(s).")
+        return 1
     return 0
 
 
