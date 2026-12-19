@@ -69,6 +69,7 @@ func (s *StudyService) GenerateFSRSCardsForTopic(topicID, notebookID string, sta
 			if err != nil {
 				return nil, nil, false, "", fmt.Errorf("failed to fetch flashcard states: %w", err)
 			}
+			utils.Infof("[FLASHCARD_PIPELINE] fsrs_cards_outcome topicID=%s pages=%d-%d generated=0 inserted=0 reused=%d", topicID, startPage, endPage, len(existingCards))
 			return existingCards, persistedStates, true, "", nil
 		}
 	}
@@ -104,15 +105,27 @@ func (s *StudyService) GenerateFSRSCardsForTopic(topicID, notebookID string, sta
 	utils.Warnf("[FSRS_CALIBRATION] Initializing flashcard due_at to 1-day offset (24h) for topicID=%s", topicID)
 
 	states := make(map[string]models.FlashcardState, len(cards))
+	generatedIDs := make(map[string]struct{}, len(cards))
 	for i := range cards {
 		cards[i].DueAt = dueAt
 		states[cards[i].ID] = initialState
+		generatedIDs[cards[i].ID] = struct{}{}
 	}
+	generatedCount := len(cards)
 
 	cards, existing, err := s.repo.GetOrCreateFlashcardsForTopic(topicID, cards, states)
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("failed to persist FSRS flashcards: %w", err)
 	}
+
+	inserted := 0
+	for _, card := range cards {
+		if _, ok := generatedIDs[card.ID]; ok {
+			inserted++
+		}
+	}
+	reused := len(cards) - inserted
+	utils.Infof("[FLASHCARD_PIPELINE] fsrs_cards_outcome topicID=%s pages=%d-%d generated=%d inserted=%d reused=%d", topicID, startPage, endPage, generatedCount, inserted, reused)
 
 	cardIDs := make([]string, len(cards))
 	for i, card := range cards {
