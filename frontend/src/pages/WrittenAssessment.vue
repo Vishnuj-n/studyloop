@@ -106,7 +106,7 @@
       <div v-if="question && !result" class="exam-area">
         <!-- Question card -->
         <article class="question-card" :class="{ 'is-loading': loading }">
-          <p class="question-prompt">{{ loading ? 'Generating AI question…' : question.prompt }}</p>
+          <p class="question-prompt">{{ loading ? 'Loading question…' : question.prompt }}</p>
           <div class="question-card__meta">
             <span v-if="question.sourcePageStart > 0 && question.sourcePageEnd > 0" class="source-badge">
               Pages {{ question.sourcePageStart }}–{{ question.sourcePageEnd }}
@@ -717,7 +717,6 @@ async function useInstantPrompt() {
   const reqToken = ++generateRequestToken
   error.value = ''
   flashcardError.value = false
-  question.value = null
   result.value = null
   userAnswer.value = ''
   followUpAnswer.value = ''
@@ -734,6 +733,7 @@ async function useInstantPrompt() {
     )
     if (reqToken !== generateRequestToken) return
     if (res.error) {
+      question.value = null
       error.value = res.error
       return
     }

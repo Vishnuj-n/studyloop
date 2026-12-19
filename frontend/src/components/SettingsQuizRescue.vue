@@ -178,23 +178,6 @@ h2 {
   min-width: 0;
 }
 
-.fieldset-disabled {
-  opacity: 0.55;
-}
-
-.fieldset-disabled .strategy-option {
-  cursor: not-allowed;
-}
-
-.fieldset-disabled .strategy-option:hover {
-  background: var(--surface-container-low);
-  box-shadow: none;
-}
-
-.fieldset-disabled input[type='radio'] {
-  cursor: not-allowed !important;
-}
-
 .fieldset-divider {
   margin-top: 20px;
   padding-top: 16px;
