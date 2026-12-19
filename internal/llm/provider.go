@@ -354,14 +354,9 @@ func (p *Provider) GenerateAnswer(prompt string) (string, error) {
 	}
 
 	if IsPromptLoggingEnabled() {
-		logDir := resolveLogsDir()
-		_ = os.MkdirAll(logDir, 0755)
 		debugLog := fmt.Sprintf("\n--- PROMPT @ %s [model: %s | max_input: %d | est_tokens: %d | chars: %d] ---\n%s\n--- END PROMPT ---\n",
 			time.Now().Format("2006-01-02 15:04:05"), p.config.Model, limits.MaxInputTokens, estPromptTokens, len(prompt), prompt)
-		if f, err := os.OpenFile(filepath.Join(logDir, "llm_prompt.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			_, _ = f.WriteString(debugLog)
-			_ = f.Close()
-		}
+		appendLLMPromptLog(debugLog)
 	}
 
 	body, err := json.Marshal(requestBody)
@@ -429,7 +424,14 @@ func (p *Provider) GenerateAnswer(prompt string) (string, error) {
 	}
 
 	content := apiResp.Choices[0].Message.Content
-	if apiResp.Choices[0].FinishReason == "length" {
+	finishReason := apiResp.Choices[0].FinishReason
+	if IsPromptLoggingEnabled() {
+		// ponytail: append-only log shared with prompts; add rotation if left enabled permanently.
+		respLog := fmt.Sprintf("\n--- RESPONSE @ %s [model: %s | duration_ms: %d | finish_reason: %s | chars: %d] ---\n%s\n--- END RESPONSE ---\n",
+			time.Now().Format("2006-01-02 15:04:05"), p.config.Model, respDuration.Milliseconds(), finishReason, len(content), content)
+		appendLLMPromptLog(respLog)
+	}
+	if finishReason == "length" {
 		if strings.TrimSpace(content) == "" {
 			return "", fmt.Errorf("LLM output truncated: max output tokens reached with empty response (finish_reason=length)")
 		}
@@ -447,6 +449,15 @@ func (p *Provider) GenerateAnswer(prompt string) (string, error) {
 	}
 
 	return apiResp.Choices[0].Message.Content, nil
+}
+
+func appendLLMPromptLog(entry string) {
+	logDir := resolveLogsDir()
+	_ = os.MkdirAll(logDir, 0755)
+	if f, err := os.OpenFile(filepath.Join(logDir, "llm_prompt.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+		_, _ = f.WriteString(entry)
+		_ = f.Close()
+	}
 }
 
 func resolveLogsDir() string {
