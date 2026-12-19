@@ -95,8 +95,7 @@ def check_db(db_path: Path) -> int:
             """
         )
         rows = cur.fetchall()
-        violations += len(rows)
-        print(f"  count={len(rows)}")
+        print(f"  [WARN] count={len(rows)} (heuristic — does not fail --strict)")
         print_table(rows, ["topic_id", "title", "completed_readings", "fsrs_cards"])
 
         # 2. Notebooks with cards / completed_readings < 3
@@ -129,8 +128,7 @@ def check_db(db_path: Path) -> int:
             """
         )
         rows = cur.fetchall()
-        violations += len(rows)
-        print(f"  count={len(rows)}")
+        print(f"  [WARN] count={len(rows)} (heuristic — does not fail --strict)")
         print_table(rows, ["notebook_id", "title", "completed_readings", "fsrs_cards", "ratio"])
 
         # 3. Orphan fsrs_cards (source_chunk_id not in chunks)
@@ -155,7 +153,7 @@ def check_db(db_path: Path) -> int:
         )
         null_chunk_count = cur.fetchone()["cnt"]
         violations += len(orphan_rows)
-        print(f"  missing_chunk_ref_count={len(orphan_rows)} null_or_empty_source_chunk_id_count={null_chunk_count}")
+        print(f"  [ERROR] missing_chunk_ref_count={len(orphan_rows)} null_or_empty_source_chunk_id_count={null_chunk_count}")
         print_table(orphan_rows[:20], ["id", "topic_id", "source_chunk_id"])
         if len(orphan_rows) > 20:
             print(f"  ... ({len(orphan_rows) - 20} more rows omitted)")
@@ -175,7 +173,7 @@ def check_db(db_path: Path) -> int:
         )
         bad_scores = cur.fetchall()
         violations += len(bad_scores)
-        print(f"  count={len(bad_scores)}")
+        print(f"  [ERROR] count={len(bad_scores)}")
         print_table(bad_scores, ["source_table", "id", "score"])
 
         # 5. Total Again ratings vs remaining pending review cards
