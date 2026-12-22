@@ -96,6 +96,9 @@ def main():
 
     try:
         subprocess.run(cmd, check=True)
+        mcp_bin = PROJECT_ROOT / "build" / "bin" / ("studyloop-mcp.exe" if sys.platform == "win32" else "studyloop-mcp")
+        print(f"\nBuilding MCP server CLI -> {mcp_bin.relative_to(PROJECT_ROOT)}...")
+        subprocess.run(["go", "build", "-o", str(mcp_bin), "./cmd/studyloop-mcp"], check=True)
         print("\nBuild completed successfully.")
     except subprocess.CalledProcessError as e:
         print(f"\nBuild failed with exit code {e.returncode}.")
