@@ -9,6 +9,7 @@ import (
 	"ai-tutor/internal/db"
 	"ai-tutor/internal/embeddings"
 	"ai-tutor/internal/retrieval"
+	appRuntime "ai-tutor/internal/runtime"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -19,8 +20,12 @@ func main() {
 
 	dbPath := os.Getenv("STUDYLOOP_DB_PATH")
 	if dbPath == "" {
-		fmt.Fprintln(os.Stderr, "STUDYLOOP_DB_PATH is required")
-		os.Exit(1)
+		var err error
+		dbPath, err = appRuntime.ResolveDBPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to resolve database path (or set STUDYLOOP_DB_PATH): %v\n", err)
+			os.Exit(1)
+		}
 	}
 	if _, err := os.Stat(dbPath); err != nil {
 		fmt.Fprintf(os.Stderr, "database not accessible at %s: %v\n", dbPath, err)

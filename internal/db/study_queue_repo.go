@@ -1032,6 +1032,19 @@ func (r *Repository) RevertTaskReservation(taskID string) error {
 	})
 }
 
+// RecoverReservedTasks reverts any study_queue tasks left in RESERVED status after an unexpected exit back to ACTIVE.
+func (r *Repository) RecoverReservedTasks() (int64, error) {
+	res, err := r.db.Exec(`
+		UPDATE study_queue
+		SET status = ?
+		WHERE status = ?
+	`, models.StudyTaskStatusActive, models.StudyTaskStatusReserved)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // GetRereadAttemptCount returns the retry/reread count for a given topic.
 func (r *Repository) GetRereadAttemptCount(topicID string) (int, error) {
 	topicID = strings.TrimSpace(topicID)
