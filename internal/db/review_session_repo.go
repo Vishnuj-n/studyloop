@@ -506,13 +506,25 @@ func (r *Repository) CompleteReviewSession(taskID string) error {
 		if task.TaskType != models.StudyTaskTypeFlashcardReview {
 			return fmt.Errorf("task %s is not a flashcard review task", taskID)
 		}
-		if task.Status != models.StudyTaskStatusActive {
-			return ErrTaskNotActive
-		}
 
 		remaining, err := r.RemainingReviewTaskCardsTx(tx, taskID)
 		if err != nil {
 			return err
+		}
+		if task.Status == models.StudyTaskStatusPending {
+			// If all linked cards were deleted/suspended before starting, allow completing the empty task.
+			if remaining > 0 {
+				return ErrTaskNotActive
+			}
+			if _, err := tx.Exec(`
+				UPDATE study_queue
+				SET status = ?, activated_at = COALESCE(activated_at, CURRENT_TIMESTAMP)
+				WHERE id = ? AND status = ?
+			`, models.StudyTaskStatusActive, taskID, models.StudyTaskStatusPending); err != nil {
+				return err
+			}
+		} else if task.Status != models.StudyTaskStatusActive {
+			return ErrTaskNotActive
 		}
 		if remaining > 0 {
 			return ErrReviewSessionOpen

@@ -365,6 +365,7 @@ def main():
     asset_candidates = [
         "Studyloop.exe",
         "Studyloop-amd64-installer.exe",
+        "studyloop-mcp.exe",
         "rag-assets.zip",
     ]
     assets = []

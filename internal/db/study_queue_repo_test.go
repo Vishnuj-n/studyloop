@@ -1688,4 +1688,122 @@ func TestPageBoundaryCosineSimilarity(t *testing.T) {
 	}
 }
 
+func TestRecoverReservedTasks(t *testing.T) {
+	initDBForTest(t, false, 0)
+
+	nbID := "nb-recover-reserved"
+	topicID := "topic-recover-reserved"
+	seedTestNotebookWithTopic(t, nbID, topicID, "", 1, 10)
+
+	reservedTaskID := "task-reserved"
+	pendingTaskID := "task-pending"
+	if err := testRepo.InsertStudyTask(models.StudyQueueTask{
+		ID:         reservedTaskID,
+		NotebookID: nbID,
+		TopicID:    topicID,
+		TaskType:   models.StudyTaskTypeReading,
+		Status:     models.StudyTaskStatusActive,
+		Priority:   30,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask active failed: %v", err)
+	}
+	if err := testRepo.ReserveTask(reservedTaskID); err != nil {
+		t.Fatalf("ReserveTask failed: %v", err)
+	}
+	if err := testRepo.InsertStudyTask(models.StudyQueueTask{
+		ID:         pendingTaskID,
+		NotebookID: nbID,
+		TopicID:    topicID,
+		TaskType:   models.StudyTaskTypeReading,
+		Status:     models.StudyTaskStatusPending,
+		Priority:   30,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask pending failed: %v", err)
+	}
+
+	recovered, err := testRepo.RecoverReservedTasks()
+	if err != nil {
+		t.Fatalf("RecoverReservedTasks failed: %v", err)
+	}
+	if recovered != 1 {
+		t.Fatalf("expected 1 recovered task, got %d", recovered)
+	}
+
+	gotReserved, err := testRepo.GetTaskByID(reservedTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID failed: %v", err)
+	}
+	if gotReserved.Status != models.StudyTaskStatusActive {
+		t.Fatalf("expected recovered task to be ACTIVE, got %s", gotReserved.Status)
+	}
+
+	gotPending, err := testRepo.GetTaskByID(pendingTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID pending failed: %v", err)
+	}
+	if gotPending.Status != models.StudyTaskStatusPending {
+		t.Fatalf("expected pending task to remain PENDING, got %s", gotPending.Status)
+	}
+}
+
+func TestCompleteReviewSession_EmptyPendingTask(t *testing.T) {
+	initDBForTest(t, false, 0)
+
+	nbID := "nb-empty-review"
+	topicID := "topic-empty-review"
+	seedTestNotebookWithTopic(t, nbID, topicID, "", 1, 10)
+
+	emptyTaskID := "review-empty-pending"
+	if err := testRepo.InsertStudyTask(models.StudyQueueTask{
+		ID:         emptyTaskID,
+		NotebookID: nbID,
+		TopicID:    topicID,
+		TaskType:   models.StudyTaskTypeFlashcardReview,
+		Status:     models.StudyTaskStatusPending,
+		Priority:   5,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask empty review failed: %v", err)
+	}
+
+	if err := testRepo.CompleteReviewSession(emptyTaskID); err != nil {
+		t.Fatalf("expected empty PENDING review task to complete, got error: %v", err)
+	}
+	completed, err := testRepo.GetTaskByID(emptyTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID failed: %v", err)
+	}
+	if completed.Status != models.StudyTaskStatusCompleted {
+		t.Fatalf("expected COMPLETED status, got %s", completed.Status)
+	}
+
+	// Verify a PENDING review task with remaining cards still returns ErrTaskNotActive
+	nonEmptyTaskID := "review-nonempty-pending"
+	if err := testRepo.InsertStudyTask(models.StudyQueueTask{
+		ID:         nonEmptyTaskID,
+		NotebookID: nbID,
+		TopicID:    topicID,
+		TaskType:   models.StudyTaskTypeFlashcardReview,
+		Status:     models.StudyTaskStatusPending,
+		Priority:   5,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask non-empty review failed: %v", err)
+	}
+	if _, err := testRepo.db.Exec(`
+		INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at)
+		VALUES ('card-1', ?, 'Q?', 'A', 0)
+	`, topicID); err != nil {
+		t.Fatalf("insert fsrs_card failed: %v", err)
+	}
+	if _, err := testRepo.db.Exec(`
+		INSERT INTO review_task_cards (task_id, card_id, status)
+		VALUES (?, 'card-1', 'pending')
+	`, nonEmptyTaskID); err != nil {
+		t.Fatalf("insert review_task_card failed: %v", err)
+	}
+
+	if err := testRepo.CompleteReviewSession(nonEmptyTaskID); !errors.Is(err, ErrTaskNotActive) {
+		t.Fatalf("expected ErrTaskNotActive for non-empty PENDING review task, got: %v", err)
+	}
+}
+
 

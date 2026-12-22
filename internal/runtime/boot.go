@@ -156,6 +156,13 @@ func Bootstrap(ctx context.Context) (*BootResult, error) {
 		utils.Warnf("failed to reset interrupted notebook statuses: %v", resetErr)
 	}
 
+	// Recover any study_queue tasks left RESERVED if the app closed mid-quiz-generation
+	if recovered, recErr := repo.RecoverReservedTasks(); recErr != nil {
+		utils.Warnf("failed to recover reserved study tasks: %v", recErr)
+	} else if recovered > 0 {
+		utils.Infof("Recovered %d interrupted RESERVED study task(s) back to ACTIVE", recovered)
+	}
+
 	// Start cloud sync background worker
 	study.StartCloudSyncLoop(repo)
 

@@ -80,7 +80,7 @@ func Init(dbPath, vec0DllPath string) (*Repository, error) {
 	}
 
 	utils.RagLogger.Debug("db.Init: opening SQL connection pool", "driverName", driverName)
-	dbConn, err := sql.Open(driverName, "file:"+dbPath+"?_foreign_keys=on&_busy_timeout=5000")
+	dbConn, err := sql.Open(driverName, "file:"+dbPath+"?_foreign_keys=on&_busy_timeout=5000&_journal_mode=WAL")
 	if err != nil {
 		utils.RagLogger.Error("db.Init: failed to open SQL connection pool", "driverName", driverName, "error", err)
 		return nil, err
@@ -107,7 +107,7 @@ func Init(dbPath, vec0DllPath string) (*Repository, error) {
 			// Fallback to standard sqlite3
 			var fbErr error
 			utils.RagLogger.Debug("db.Init: opening fallback standard sqlite3 connection pool")
-			dbConn, fbErr = sql.Open("sqlite3", "file:"+dbPath+"?_foreign_keys=on&_busy_timeout=5000")
+			dbConn, fbErr = sql.Open("sqlite3", "file:"+dbPath+"?_foreign_keys=on&_busy_timeout=5000&_journal_mode=WAL")
 			if fbErr != nil {
 				utils.RagLogger.Error("db.Init: standard sqlite3 fallback connection pool failed to open", "error", fbErr)
 				return nil, fbErr

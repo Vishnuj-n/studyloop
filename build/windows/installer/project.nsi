@@ -88,9 +88,10 @@ Section
 
     !insertmacro wails.files
 
-    # Package uv binary
+    # Package uv and MCP server binaries
     SetOutPath "$INSTDIR\bin"
     File "..\..\bin\uv.exe"
+    File "..\..\bin\studyloop-mcp.exe"
 
     # Package default extensions
     SetOutPath "$INSTDIR\extensions"
