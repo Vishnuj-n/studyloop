@@ -126,7 +126,7 @@ func normalizePortableSchema(node any) {
 				branches = append(branches, map[string]any{"type": "null"})
 				continue
 			}
-			branch := make(map[string]any, len(nonNullBase)+1)
+			branch := make(map[string]any)
 			for k, val := range nonNullBase {
 				branch[k] = val
 			}
