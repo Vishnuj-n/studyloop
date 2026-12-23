@@ -78,3 +78,44 @@ func ratingName(rating int) string {
 		return "unknown"
 	}
 }
+
+func TestFormatIntervalShowsActualMinutes(t *testing.T) {
+	cases := []struct {
+		diff          time.Duration
+		scheduledDays uint64
+		want          string
+	}{
+		{0, 0, "<1m"},
+		{20 * time.Second, 0, "<1m"},
+		{1 * time.Minute, 0, "1m"},
+		{5*time.Minute + 30*time.Second, 0, "6m"},
+		{10 * time.Minute, 0, "10m"},
+		{45 * time.Minute, 0, "45m"},
+		{2 * time.Hour, 0, "2h"},
+		{24 * time.Hour, 1, "1d"},
+		{3 * 24 * time.Hour, 3, "3d"},
+	}
+	for _, tc := range cases {
+		if got := formatInterval(tc.diff, tc.scheduledDays); got != tc.want {
+			t.Errorf("formatInterval(%v, %d) = %q, want %q", tc.diff, tc.scheduledDays, got, tc.want)
+		}
+	}
+}
+
+func TestCalculateNextIntervalsNewCardShowsActualAgainInterval(t *testing.T) {
+	now := time.Now()
+	card := FlashcardStateToCard(models.FlashcardState{}, 0, 0)
+	intervals := CalculateNextIntervals(card, now)
+	if intervals.Again != "1m" {
+		t.Fatalf("expected Again interval for new card to be 1m, got %q", intervals.Again)
+	}
+	if intervals.Hard == "" || intervals.Hard == "<10m" {
+		t.Fatalf("expected Hard interval to show actual value, got %q", intervals.Hard)
+	}
+	if intervals.Good != "10m" {
+		t.Fatalf("expected Good interval for new card to be 10m, got %q", intervals.Good)
+	}
+	if intervals.Easy == "" {
+		t.Fatalf("expected non-empty Easy interval")
+	}
+}

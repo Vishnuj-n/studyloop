@@ -682,7 +682,6 @@ func TestStudyQueueNewPriorityLevels(t *testing.T) {
 	seedTestNotebookWithTopic(t, notebookID, topicID, "", 0, 5)
 
 	taskTypes := []models.StudyTaskType{
-		models.StudyTaskTypeExaminer,
 		models.StudyTaskTypeSocraticRemedial,
 		models.StudyTaskTypeReading,
 		models.StudyTaskTypeMilestoneExam,
@@ -716,7 +715,6 @@ func TestStudyQueueNewPriorityLevels(t *testing.T) {
 		models.StudyTaskTypeQuiz,
 		models.StudyTaskTypeMilestoneExam,
 		models.StudyTaskTypeReading,
-		models.StudyTaskTypeExaminer,
 	}
 
 	for _, expectedType := range expectedOrder {

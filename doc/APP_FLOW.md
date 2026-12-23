@@ -31,7 +31,6 @@ Dashboard fetches next PENDING task
 | 3 | `QUIZ` |
 | 2 | `MILESTONE_EXAM` |
 | 1 | `READING` |
-| 0 | `EXAMINER` |
 
 Within a tier, notebook priority and task priority sort descending. Ties sort by the notebook's latest completion time ascending, then task creation time and ID ascending. Pending tasks are filtered for the active profile where applicable. The pending-task query applies this order directly. It keeps no five-review counter.
 
@@ -195,7 +194,7 @@ The backend checks that no pending or active READING or QUIZ tasks remain for th
 
 ## 6a. Examiner Mode
 
-Written free-recall assessment (`frontend/src/pages/WrittenAssessment.vue`) supporting both **End-of-Reading Recall** (`quiz_synthesis_mode = examiner_only`) and **on-demand** practice (lowest queue priority, tier 0, when manually queued).
+Written free-recall assessment (`frontend/src/pages/WrittenAssessment.vue`) supporting both **End-of-Reading Recall** (`QUIZ` task at tier 3 with `quiz_synthesis_mode = examiner_only`) and **on-demand** practice directly from the Examiner sidebar page (outside `study_queue`).
 
 - The global mode is `quiz_only` or `examiner_only`; a notebook can override it.
 

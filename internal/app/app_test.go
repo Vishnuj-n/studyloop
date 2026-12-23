@@ -388,7 +388,6 @@ func TestOrdering_TaskTypePriority(t *testing.T) {
 	}
 
 	tasks := []models.StudyQueueTask{
-		{ID: "task-5", NotebookID: notebookID, TaskType: models.StudyTaskTypeExaminer, Status: models.StudyTaskStatusPending, Priority: 1},
 		{ID: "task-4", NotebookID: notebookID, TaskType: models.StudyTaskTypeReading, Status: models.StudyTaskStatusPending, Priority: 1},
 		{ID: "task-3", NotebookID: notebookID, TaskType: models.StudyTaskTypeQuiz, Status: models.StudyTaskStatusPending, Priority: 1},
 		{ID: "task-2", NotebookID: notebookID, TaskType: models.StudyTaskTypeReread, Status: models.StudyTaskStatusPending, Priority: 1},

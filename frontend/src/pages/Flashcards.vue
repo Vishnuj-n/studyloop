@@ -383,13 +383,8 @@ const ratings = [
 
 function getCardInterval(key) {
   const card = currentCard.value
-  if (!card) return ''
-  if (card.intervals && card.intervals[key]) {
-    return card.intervals[key]
-  }
-  // Default fallback for brand-new/manual sandbox cards
-  const defaults = { again: '<10m', hard: '1d', good: '3d', easy: '7d' }
-  return defaults[key] || ''
+  if (!card || !card.intervals) return ''
+  return card.intervals[key] || ''
 }
 
 const canGenerate = computed(

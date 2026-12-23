@@ -510,9 +510,6 @@ function startTask(task) {
     routePath = '/flashcards'
   } else if (action === 'quiz' || action === 'milestone_exam') {
     routePath = '/quiz'
-  } else if (action === 'examiner' || action === 'written') {
-    routePath = '/examiner'
-    query.autoGenerate = 'true'
   } else if (action === 'reread') {
     routePath = '/reader'
   } else if (action === 'socratic_remedial') {

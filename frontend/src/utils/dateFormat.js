@@ -41,7 +41,6 @@ export function formatTaskType(type) {
   if (t === 'reading') return 'Reading'
   if (t === 'flashcard_review') return 'Review'
   if (t === 'quiz') return 'Quiz'
-  if (t === 'examiner') return 'Examiner'
   if (t === 'reread') return 'Reread'
   if (t === 'socratic_remedial') return 'Concept Rescue'
   if (t === 'flashcard_generate') return 'Generate Flashcards'

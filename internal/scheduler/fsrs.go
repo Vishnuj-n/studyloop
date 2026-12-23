@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"ai-tutor/internal/models"
@@ -66,15 +67,15 @@ type NextReviewIntervals struct {
 	Easy  string `json:"easy"`
 }
 
-// formatInterval converts a duration or day count into clean, compact Anki-style intervals (e.g. "<10m", "1d", "3d", "1.5mo", "1y").
+// formatInterval converts a duration or day count into clean, compact Anki-style intervals (e.g. "1m", "10m", "1d", "3d", "1.5mo", "1y").
 func formatInterval(diff time.Duration, scheduledDays uint64) string {
 	if diff <= 0 {
-		return "<10m"
+		return "<1m"
 	}
 	if diff < 24*time.Hour {
-		mins := int(diff.Minutes())
-		if mins <= 10 {
-			return "<10m"
+		mins := int(math.Round(diff.Minutes()))
+		if mins < 1 {
+			return "<1m"
 		}
 		if mins < 60 {
 			return fmt.Sprintf("%dm", mins)
@@ -88,7 +89,7 @@ func formatInterval(diff time.Duration, scheduledDays uint64) string {
 		days = int(diff.Hours() / 24)
 	}
 	if days <= 0 {
-		return "<10m"
+		return "<1m"
 	}
 	if days < 30 {
 		return fmt.Sprintf("%dd", days)
@@ -119,12 +120,7 @@ func CalculateNextIntervals(fsrsCard fsrs.Card, now time.Time) NextReviewInterva
 
 	schedulingCards, err := engine.Repeat(fsrsCard, now)
 	if err != nil {
-		return NextReviewIntervals{
-			Again: "<10m",
-			Hard:  "1d",
-			Good:  "3d",
-			Easy:  "7d",
-		}
+		return NextReviewIntervals{}
 	}
 
 	calc := func(r fsrs.Rating) string {

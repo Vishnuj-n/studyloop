@@ -30,14 +30,9 @@ func (s *StudyService) GetReviewSession(taskID string) (*models.ReviewSession, e
 		cardID := session.Cards[i].CardID
 		_, state, stateErr := s.repo.GetFlashcardByID(cardID)
 		if stateErr != nil || state == nil {
-			// Fallback defaults for brand new cards
-			intervals := models.NextReviewIntervals{
-				Again: "<10m",
-				Hard:  "1d",
-				Good:  "3d",
-				Easy:  "7d",
-			}
-			session.Cards[i].Intervals = &intervals
+			fsrsCard := scheduler.FlashcardStateToCard(models.FlashcardState{}, 0, 0)
+			intervals := scheduler.CalculateNextIntervals(fsrsCard, now)
+			session.Cards[i].Intervals = (*models.NextReviewIntervals)(&intervals)
 			continue
 		}
 		lastReviewedAt, _ := s.repo.GetLastFlashcardReviewTime(cardID)

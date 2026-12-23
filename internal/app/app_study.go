@@ -356,8 +356,6 @@ func queueTaskToScheduledTask(task models.StudyQueueTask, repo *db.Repository) m
 		titlePrefix = "Reread"
 	case models.StudyTaskTypeFlashcardReview:
 		titlePrefix = "Flashcard Review"
-	case models.StudyTaskTypeExaminer:
-		titlePrefix = "Examiner"
 	case models.StudyTaskTypeSocraticRemedial:
 		titlePrefix = "Concept Rescue"
 	case models.StudyTaskTypeFlashcardGenerate:

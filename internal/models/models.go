@@ -26,7 +26,6 @@ const (
 	StudyTaskTypeQuiz              StudyTaskType = "QUIZ"
 	StudyTaskTypeMilestoneExam     StudyTaskType = "MILESTONE_EXAM"
 	StudyTaskTypeReading           StudyTaskType = "READING"
-	StudyTaskTypeExaminer          StudyTaskType = "EXAMINER"
 	StudyTaskTypeSocraticRemedial  StudyTaskType = "SOCRATIC_REMEDIAL"
 	StudyTaskTypeFlashcardGenerate StudyTaskType = "FLASHCARD_GENERATE"
 	// Deprecated: Use StudyTaskTypeFlashcardGenerate instead
