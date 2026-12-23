@@ -26,7 +26,7 @@ graphify-out/*
 *.dll
 doc/NOTES/
 .tmp
-.exe
+*.exe
 doc/ORIGINAL_NOTES/
 __pycache__/
 bin/
@@ -44,3 +44,5 @@ repomix*.md
 .repomixignore
 unvibecode_results/
 .ci-remediation/
+*.xml
+repomix/
