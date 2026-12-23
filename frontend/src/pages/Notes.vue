@@ -184,25 +184,19 @@
               class="book-tree-node"
             >
               <!-- Book / Notebook Header Item -->
-              <div
-                role="button"
-                tabindex="0"
+              <button
+                type="button"
                 class="book-node-header"
                 :class="{ expanded: isNotebookExpanded(nb.notebook_id) }"
+                :aria-expanded="isNotebookExpanded(nb.notebook_id)"
                 @click="toggleNotebook(nb.notebook_id)"
-                @keydown.enter.space.prevent="toggleNotebook(nb.notebook_id)"
               >
-                <button
-                  type="button"
-                  class="chevron-btn"
-                  aria-label="Toggle book expansion"
-                  @click.stop="toggleNotebook(nb.notebook_id)"
-                >
+                <span class="book-node-chevron" aria-hidden="true">
                   <BaseIcon
                     :name="isNotebookExpanded(nb.notebook_id) ? 'chevron-down' : 'chevron-right'"
                     size="13"
                   />
-                </button>
+                </span>
                 <BaseIcon name="book" size="14" class="book-node-icon" />
                 <span class="book-node-title" :title="nb.title">{{ nb.title }}</span>
                 <span
@@ -212,7 +206,7 @@
                 >
                   {{ nb.notesCount }}/{{ nb.totalTopics }}
                 </span>
-              </div>
+              </button>
 
               <!-- Chapter Children List -->
               <div
@@ -342,7 +336,7 @@
               <button
                 type="button"
                 class="primary-btn btn-sm add-note-btn"
-                :disabled="showAddNoteCard"
+                :disabled="showAddNoteCard || loadingSlots || Boolean(slotsError)"
                 @click="openAddNoteCard"
               >
                 <BaseIcon name="plus" size="14" />
@@ -409,7 +403,7 @@
           <!-- Session Cards Feed -->
           <div class="session-cards-feed">
             <!-- Custom Add Note Form Card -->
-            <div v-if="showAddNoteCard" class="session-note-card add-note-new-card">
+            <div v-if="showAddNoteCard && !slotsError" class="session-note-card add-note-new-card">
               <div class="session-card-header">
                 <div class="session-card-badge-row">
                   <span class="session-index-pill new-badge">New Note</span>
@@ -455,6 +449,7 @@
                 <div class="slot-editor-box">
                   <textarea
                     v-model="newNoteBuffer"
+                    :disabled="savingNewNote"
                     class="shared-textarea slot-textarea"
                     placeholder="Write markdown notes or summaries for this session/chapter... (paste images with Ctrl+V)"
                     rows="8"
@@ -469,10 +464,25 @@
               <p>Loading reading session notes...</p>
             </div>
 
+            <div v-else-if="slotsError" class="empty-box-card" role="alert">
+              <p>{{ slotsError }}</p>
+              <button type="button" class="secondary-btn btn-sm" @click="loadTopicSlots(selectedTopicID)">
+                Retry loading notes
+              </button>
+            </div>
+
             <div v-else-if="sessionSlots.length === 0 && !showAddNoteCard" class="empty-box-card">
               <BaseIcon name="book-open" size="40" class="empty-box-icon" />
               <h3>No Study Notes Yet</h3>
-              <p>Start reading or click "Add Note" to write custom notes for this chapter.</p>
+              <p>Generate a chapter note or write your own.</p>
+              <button
+                type="button"
+                class="secondary-btn btn-sm"
+                :disabled="isSlotGenerating(emptyChapterSlot)"
+                @click="generateSlot(emptyChapterSlot)"
+              >
+                {{ getSlotGenerateButtonText(emptyChapterSlot) }}
+              </button>
               <button
                 type="button"
                 class="primary-btn btn-sm empty-box-add-btn"
@@ -485,9 +495,9 @@
 
             <!-- PPT / Deck of Cards for each Reading Session -->
             <div
-              v-for="{ slot, sessionNumber } in displayedSessionSlots"
+              v-for="{ slot, sessionNumber } in (loadingSlots || slotsError ? [] : displayedSessionSlots)"
               :id="`session-slot-${slot.start_page}-${slot.end_page}`"
-              :key="`${slot.start_page}-${slot.end_page}`"
+              :key="slot.file_path || getSlotKey(slot)"
               class="session-note-card"
               :class="{ 'target-highlight': isTargetSlot(slot, sessionNumber - 1) }"
             >
@@ -573,7 +583,7 @@
                       type="button"
                       class="icon-btn-pill"
                       title="Edit note"
-                      :disabled="generatingSlotKey === getSlotKey(slot)"
+                      :disabled="isSlotGenerating(slot) || savingSlotKey === getSlotKey(slot)"
                       @click="startEditSlot(slot)"
                     >
                       <BaseIcon name="edit" size="14" />
@@ -621,6 +631,7 @@
                 <div v-else-if="editingSlotKey === getSlotKey(slot)" class="slot-editor-box">
                   <textarea
                     v-model="editSlotBuffer"
+                    :disabled="savingSlotKey === getSlotKey(slot)"
                     class="shared-textarea slot-textarea"
                     placeholder="Write or edit notes for this reading session... (paste images with Ctrl+V)"
                     rows="8"
@@ -725,9 +736,6 @@ import {
   getNotebooks,
   getNotebookTopicTree,
   getNotesByNotebook,
-  getTopicStudyNoteSlots,
-  generateStudyNoteForRange,
-  updateStudyNote,
   reorderTopicStudyNotes,
   saveNoteImage,
   markTopicReviewed as apiMarkTopicReviewed,
@@ -739,15 +747,22 @@ import {
 } from '../services/appApi'
 import { renderMarkdown } from '../services/markdown'
 import { useDialog } from '../composables/useDialog'
+import { getSlotKey, useStudyNotes } from '../composables/useStudyNotes'
 
 const route = useRoute()
 const router = useRouter()
 const { confirm: confirmDialog } = useDialog()
 
 const loading = ref(true)
-const loadingSlots = ref(false)
 const errorMsg = ref('')
 const successMsg = ref('')
+let successTimer
+
+function showSuccess(message) {
+  clearTimeout(successTimer)
+  successMsg.value = message
+  successTimer = setTimeout(() => { successMsg.value = '' }, 3000)
+}
 const showImageHelpModal = ref(false)
 
 const notebooks = ref([])
@@ -758,8 +773,15 @@ const searchQuery = ref('')
 const expandedNotebooks = ref(new Set())
 const isSidebarCollapsed = ref(false)
 
-const notesMap = ref({}) // topicID -> TopicStudyNote
-const sessionSlots = ref([])
+const notesMap = ref({})
+const {
+  sessionSlots, loadingSlots, slotsError, isSlotGenerating, loadTopicSlots, saveNote, generateNote, updateNote,
+} = useStudyNotes(selectedTopicID, notesMap)
+const emptyChapterSlot = computed(() => ({
+  topic_id: selectedTopicID.value,
+  start_page: 0,
+  end_page: 0,
+}))
 const showAllSessions = ref(false)
 
 // Auto-notes & sidebar settings state (persisted to SQLite user_settings)
@@ -876,8 +898,6 @@ function handleExternalSettingsUpdated(e) {
 }
 
 // Constants
-const NOTES_POLL_INTERVAL_MS = 2500
-const MAX_NOTES_POLL_ATTEMPTS = 15
 const DEFAULT_IMAGE_PASTE_MARKDOWN_WIDTH = '75%'
 
 let isComponentMounted = false
@@ -886,32 +906,7 @@ let isComponentMounted = false
 const editingSlotKey = ref(null)
 const editSlotBuffer = ref('')
 const savingSlotKey = ref(null)
-const generatingSlotKey = ref(null)
 const markingSlotKey = ref(null)
-let notesPollTimer = null
-let notesPollAttempts = 0
-
-function clearNotesPolling() {
-  if (notesPollTimer) {
-    clearTimeout(notesPollTimer)
-    notesPollTimer = null
-  }
-  notesPollAttempts = 0
-}
-
-function getSlotKey(slot) {
-  return `${slot.start_page}_${slot.end_page}`
-}
-
-function isSlotGenerating(slot) {
-  if (!slot) return false
-  const key = getSlotKey(slot)
-  // Generating if actively triggered locally, or marked by backend unless local generation finished
-  if (generatingSlotKey.value !== null) {
-    return generatingSlotKey.value === key
-  }
-  return Boolean(slot.is_generating)
-}
 
 function getSlotGenerateButtonText(slot) {
   if (isSlotGenerating(slot)) {
@@ -945,10 +940,6 @@ function enrichTopic(t, nbID, nbTitle) {
     }
   }
   const reviewedText = maxReviewedAt > 0 ? formatTimeAgo(maxReviewedAt) : ''
-  const hasStartedReading = (t.status === 'completed') || (t.current_page_cursor && t.current_page_cursor > 0)
-  if (!hasNoteVal && !hasStartedReading) {
-    return null
-  }
   return {
     topic_id: tid,
     title: t.title || tid,
@@ -970,10 +961,7 @@ const allTopics = computed(() => {
     const nbID = nb.notebook_id || nb.id
     if (Array.isArray(nb.topics)) {
       for (const t of nb.topics) {
-        const enriched = enrichTopic(t, nbID, nbTitle)
-        if (enriched) {
-          list.push(enriched)
-        }
+        list.push(enrichTopic(t, nbID, nbTitle))
       }
     }
   }
@@ -995,7 +983,6 @@ const treeNotebooks = computed(() => {
 
     for (const t of rawTopics) {
       const enriched = enrichTopic(t, nbID, nbTitle)
-      if (!enriched) continue
 
       if (enriched.has_note) {
         totalChaptersWithNotes++
@@ -1014,7 +1001,7 @@ const treeNotebooks = computed(() => {
       }
     }
 
-    if (processedTopics.length > 0) {
+    if (processedTopics.length > 0 || (!query && rawTopics.length === 0)) {
       result.push({
         notebook_id: nbID,
         title: nbTitle,
@@ -1227,6 +1214,7 @@ async function loadInitialData() {
       loadNotesSettings(),
     ])
 
+    if (!isComponentMounted) return
     notebooks.value = Array.isArray(nbList) ? nbList : []
     notebookTree.value = Array.isArray(tree) ? tree : []
 
@@ -1247,19 +1235,13 @@ async function loadInitialData() {
     }
     if (queryTopic) {
       const found = allTopics.value.find((t) => t.topic_id === queryTopic)
-      if (found) {
-        selectTopic(found)
-      } else {
-        selectedTopicID.value = queryTopic
-        loadTopicSlots(queryTopic)
-      }
+      selectTopic(found || { topic_id: queryTopic })
     } else if (queryNotebook) {
       const nbTopic = allTopics.value.find((t) => t.notebook_id === queryNotebook)
       if (nbTopic) {
         selectTopic(nbTopic)
       } else {
-        selectedTopicID.value = queryNotebook
-        loadTopicSlots(queryNotebook)
+        selectTopic({ topic_id: queryNotebook, notebook_id: queryNotebook })
       }
     } else if (allTopics.value.length > 0 && !selectedTopicID.value) {
       selectTopic(allTopics.value[0])
@@ -1282,7 +1264,7 @@ async function loadInitialData() {
           }
         }
       }
-      notesMap.value = nMap
+      notesMap.value = { ...nMap, ...notesMap.value }
     }).catch(() => {})
   } catch (err) {
     console.error('[NOTES] Failed to load data:', err)
@@ -1293,6 +1275,7 @@ async function loadInitialData() {
 
 async function selectTopic(topic) {
   if (!topic || !topic.topic_id) return
+  if (selectedTopicID.value !== topic.topic_id) closeAddNoteCard()
   selectedTopicID.value = topic.topic_id
   showAllSessions.value = false
   if (topic.notebook_id) {
@@ -1303,66 +1286,13 @@ async function selectTopic(topic) {
   errorMsg.value = ''
   successMsg.value = ''
   await loadTopicSlots(topic.topic_id)
-}
-
-async function loadTopicSlots(topicID, isBackgroundPoll = false) {
-  if (!isComponentMounted) return
-  if (!isBackgroundPoll) {
-    loadingSlots.value = true
-  }
-  try {
-    const res = await getTopicStudyNoteSlots(topicID)
-    if (!isComponentMounted) return
-    const dbSlots = (res && Array.isArray(res.slots)) ? res.slots : []
-    sessionSlots.value = dbSlots
-
-    // If any slot is currently generating in the background, poll periodically until complete
-    const hasGeneratingSlot = dbSlots.some((s) => s && s.is_generating)
-    if (notesPollTimer) {
-      clearTimeout(notesPollTimer)
-      notesPollTimer = null
-    }
-    if (hasGeneratingSlot && selectedTopicID.value === topicID && notesPollAttempts < MAX_NOTES_POLL_ATTEMPTS) {
-      notesPollTimer = setTimeout(() => {
-        notesPollAttempts++
-        loadTopicSlots(topicID, true)
-      }, NOTES_POLL_INTERVAL_MS)
-    } else if (!hasGeneratingSlot) {
-      notesPollAttempts = 0
-    }
-
-    if (!isBackgroundPoll && targetPageFromRoute.value && dbSlots.length > 0) {
-      nextTick(() => {
-        if (!isComponentMounted) return
-        const targetSlot = dbSlots.find((s) => isTargetSlot(s))
-        if (targetSlot) {
-          const el = document.getElementById(`session-slot-${targetSlot.start_page}-${targetSlot.end_page}`)
-          if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          }
-        }
-      })
-    }
-  } catch (err) {
-    console.warn('[NOTES] Failed to fetch topic slots:', err)
-    if (!isComponentMounted) return
-    if (!isBackgroundPoll) {
-      sessionSlots.value = []
-    } else if (selectedTopicID.value === topicID && notesPollAttempts < MAX_NOTES_POLL_ATTEMPTS) {
-      // Background poll failure: preserve existing slots and retry bounded times
-      if (notesPollTimer) {
-        clearTimeout(notesPollTimer)
-        notesPollTimer = null
-      }
-      notesPollTimer = setTimeout(() => {
-        notesPollAttempts++
-        loadTopicSlots(topicID, true)
-      }, NOTES_POLL_INTERVAL_MS)
-    }
-  } finally {
-    if (!isBackgroundPoll && isComponentMounted) {
-      loadingSlots.value = false
-    }
+  if (!isComponentMounted || selectedTopicID.value !== topic.topic_id || slotsError.value || !targetPageFromRoute.value) return
+  await nextTick()
+  if (!isComponentMounted || selectedTopicID.value !== topic.topic_id) return
+  const targetSlot = sessionSlots.value.find((slot) => isTargetSlot(slot))
+  if (targetSlot) {
+    const element = document.getElementById(`session-slot-${targetSlot.start_page}-${targetSlot.end_page}`)
+    element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 }
 
@@ -1378,86 +1308,66 @@ function cancelEditSlot() {
   editSlotBuffer.value = ''
 }
 
-async function processImagePaste(e, topicId, notebookId, onImageMarkdownReady) {
-  const clipboardData = e.clipboardData || window.clipboardData
-  if (!clipboardData) return
-  const items = clipboardData.items
-  if (!items || items.length === 0) return
+async function handleImagePaste(event, slot, buffer, isEditorActive) {
+  const items = event.clipboardData?.items
+  const item = items && Array.from(items).find((entry) => entry.type.startsWith('image/'))
+  const blob = item?.getAsFile()
+  if (!blob) return
 
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    if (item.type.indexOf('image') !== -1) {
-      e.preventDefault()
-      const blob = item.getAsFile()
-      if (!blob) continue
+  event.preventDefault()
+  const textarea = event.currentTarget
+  const initialValue = buffer.value
+  const start = textarea.selectionStart
+  const end = textarea.selectionEnd
+  const notebookID = slot.notebook_id || activeTopic.value?.notebook_id || selectedNotebookID.value
+  const isActive = () => isComponentMounted && selectedTopicID.value === slot.topic_id && isEditorActive()
+  try {
+    const dataURL = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(blob)
+    })
+    const extension = blob.type.split('/')[1]?.split('+')[0] || 'png'
+    const fileName = `screenshot_${Date.now()}.${extension}`
+    const result = await saveNoteImage(slot.topic_id, notebookID, fileName, dataURL.split(',')[1])
+    if (!isActive()) return
+    if (result?.error || !result?.path) throw new Error(result?.error || 'Failed to paste diagram image.')
 
-      try {
-        const arrayBuffer = await blob.arrayBuffer()
-        const uint8Array = new Uint8Array(arrayBuffer)
-        const fileBytes = Array.from(uint8Array)
-
-        const ext = blob.type.split('/')[1] || 'png'
-        const fileName = `screenshot_${Date.now()}.${ext}`
-        const res = await saveNoteImage(topicId, notebookId || '', fileName, fileBytes)
-
-        if (res && res.error) {
-          errorMsg.value = res.error
-          return
-        }
-
-        const imageMarkdown = `\n\n![Pasted Diagram|${DEFAULT_IMAGE_PASTE_MARKDOWN_WIDTH}](${res.path || fileName})\n\n`
-        onImageMarkdownReady(imageMarkdown, res?.relative_folder_path)
-      } catch (err) {
-        console.error('[NOTES Image Paste] Failed to process image paste:', err)
-        errorMsg.value = 'Failed to paste diagram image.'
-      }
-      break
-    }
+    const markdown = `\n\n![Pasted Diagram|${DEFAULT_IMAGE_PASTE_MARKDOWN_WIDTH}](${result.path})\n\n`
+    const unchanged = buffer.value === initialValue
+    const insertAt = unchanged ? start : textarea.selectionStart
+    const replaceThrough = unchanged ? end : insertAt
+    buffer.value = buffer.value.slice(0, insertAt) + markdown + buffer.value.slice(replaceThrough)
+    if (result.relative_folder_path) slot.relative_folder_path = result.relative_folder_path
+    await nextTick()
+    if (isActive()) textarea.setSelectionRange(insertAt + markdown.length, insertAt + markdown.length)
+  } catch (err) {
+    if (isActive()) errorMsg.value = err.message || 'Failed to paste diagram image.'
   }
 }
 
-async function handleNewNotePaste(e) {
-  const nbID = activeTopic.value?.notebook_id || selectedNotebookID.value || ''
-  await processImagePaste(e, selectedTopicID.value, nbID, (markdown) => {
-    newNoteBuffer.value += markdown
-  })
+function handleNewNotePaste(event) {
+  return handleImagePaste(event, emptyChapterSlot.value, newNoteBuffer, () => showAddNoteCard.value && !savingNewNote.value)
 }
 
-async function handleSlotPaste(e, slot) {
-  const nbID = slot.notebook_id || activeTopic.value?.notebook_id || selectedNotebookID.value || ''
-  await processImagePaste(e, slot.topic_id, nbID, (markdown, folderPath) => {
-    if (folderPath) {
-      slot.relative_folder_path = folderPath
-    }
-    editSlotBuffer.value += markdown
-  })
+function handleSlotPaste(event, slot) {
+  return handleImagePaste(event, slot, editSlotBuffer, () => editingSlotKey.value === getSlotKey(slot) && !savingSlotKey.value)
 }
 
 async function saveSlot(slot) {
   const key = getSlotKey(slot)
+  if (savingSlotKey.value || isSlotGenerating(slot)) return
   savingSlotKey.value = key
   errorMsg.value = ''
   try {
-    const res = await updateStudyNote(
-      slot.topic_id,
-      slot.start_page,
-      slot.end_page,
-      editSlotBuffer.value
-    )
-    if (res && res.error) {
-      errorMsg.value = res.error
-      return
-    }
-    slot.content = res.note?.content || editSlotBuffer.value
-    if (res.note?.relative_folder_path) {
-      slot.relative_folder_path = res.note.relative_folder_path
-    }
-    editingSlotKey.value = null
-    successMsg.value = 'Note saved.'
-    setTimeout(() => { successMsg.value = '' }, 3000)
+    await saveNote(slot, editSlotBuffer.value)
+    if (!isComponentMounted || editingSlotKey.value !== key) return
+    cancelEditSlot()
+    showSuccess('Note saved.')
+    await loadTopicSlots(slot.topic_id, true)
   } catch (err) {
-    console.error('[NOTES] Failed to save slot note:', err)
-    errorMsg.value = 'Failed to save note.'
+    if (isComponentMounted && editingSlotKey.value === key) errorMsg.value = err.message || 'Failed to save note.'
   } finally {
     savingSlotKey.value = null
   }
@@ -1465,44 +1375,21 @@ async function saveSlot(slot) {
 
 async function generateSlot(slot) {
   const key = getSlotKey(slot)
-  generatingSlotKey.value = key
+  if (isSlotGenerating(slot) || savingSlotKey.value === key) return
   errorMsg.value = ''
+  const currentTopic = () => isComponentMounted && selectedTopicID.value === slot.topic_id
+  const notebookID = slot.notebook_id || activeTopic.value?.notebook_id || selectedNotebookID.value || ''
+  const saveDraft = editingSlotKey.value === key ? async () => {
+    await saveNote(slot, editSlotBuffer.value)
+    if (currentTopic() && editingSlotKey.value === key) cancelEditSlot()
+  } : undefined
   try {
-    // If currently editing this slot with unsaved text, auto-save first so backend preserves it
-    if (editingSlotKey.value === key && editSlotBuffer.value.trim().length > 0) {
-      try {
-        await updateStudyNote(slot.topic_id, slot.start_page, slot.end_page, editSlotBuffer.value)
-      } catch (saveErr) {
-        console.warn('[NOTES] Auto-save before generate failed:', saveErr)
-      }
-      editingSlotKey.value = null
-    }
-
-    const nbID = slot.notebook_id || activeTopic.value?.notebook_id || selectedNotebookID.value || ''
-    const res = await generateStudyNoteForRange(
-      slot.topic_id,
-      nbID,
-      slot.start_page,
-      slot.end_page
-    )
-    if (res && res.error) {
-      errorMsg.value = res.error
-      return
-    }
-    if (res && res.note) {
-      slot.content = res.note.content
-      if (res.note.relative_folder_path) {
-        slot.relative_folder_path = res.note.relative_folder_path
-      }
-      slot.last_reviewed_at = res.note.last_reviewed_at
-      successMsg.value = 'Note generated!'
-      setTimeout(() => { successMsg.value = '' }, 3000)
-    }
+    const note = await generateNote(slot, notebookID, saveDraft)
+    if (!note || !currentTopic()) return
+    showSuccess('Note generated!')
+    await loadTopicSlots(slot.topic_id, true)
   } catch (err) {
-    console.error('[NOTES] Failed to generate slot note:', err)
-    errorMsg.value = err.message || 'Failed to generate note.'
-  } finally {
-    generatingSlotKey.value = null
+    if (currentTopic()) errorMsg.value = err.message || 'Failed to generate note.'
   }
 }
 
@@ -1540,6 +1427,7 @@ function isLastSlot(slot) {
 
 async function moveSlot(slot, delta) {
   if (!selectedTopicID.value || isReordering.value) return
+  const topicID = selectedTopicID.value
   const currentIdx = sessionSlots.value.findIndex(
     (s) => s.start_page === slot.start_page && s.end_page === slot.end_page
   )
@@ -1556,12 +1444,14 @@ async function moveSlot(slot, delta) {
 
   isReordering.value = true
   try {
-    const res = await reorderTopicStudyNotes(selectedTopicID.value, updated)
+    const res = await reorderTopicStudyNotes(topicID, updated)
+    if (!isComponentMounted || selectedTopicID.value !== topicID) return
     if (res && res.error) {
       sessionSlots.value = originalSlots
       errorMsg.value = res.error
     }
   } catch (err) {
+    if (!isComponentMounted || selectedTopicID.value !== topicID) return
     sessionSlots.value = originalSlots
     console.error('[NOTES] Failed to reorder notes:', err)
     errorMsg.value = 'Failed to save note order.'
@@ -1584,32 +1474,33 @@ function closeAddNoteCard() {
 }
 
 async function saveNewNote() {
-  if (!selectedTopicID.value) return
-  if (!newNoteBuffer.value.trim()) {
+  const topicID = selectedTopicID.value
+  if (!topicID || slotsError.value || loadingSlots.value || savingNewNote.value) return
+  const content = newNoteBuffer.value.trim()
+  if (!content) {
     errorMsg.value = 'Please enter note content.'
+    return
+  }
+  const slot = {
+    topic_id: topicID,
+    start_page: newNoteStartPage.value || 0,
+    end_page: newNoteEndPage.value || 0,
+  }
+  const existing = sessionSlots.value.find((note) => getSlotKey(note) === getSlotKey(slot) && (note.file_path || note.is_generating))
+  if (existing || isSlotGenerating(slot)) {
+    errorMsg.value = 'This page range already has a note or is generating one. Choose another range or edit the existing note.'
     return
   }
   savingNewNote.value = true
   errorMsg.value = ''
   try {
-    const res = await updateStudyNote(
-      selectedTopicID.value,
-      newNoteStartPage.value || 0,
-      newNoteEndPage.value || 0,
-      newNoteBuffer.value.trim()
-    )
-    if (res && res.error) {
-      errorMsg.value = res.error
-      return
-    }
-    showAddNoteCard.value = false
-    newNoteBuffer.value = ''
-    successMsg.value = 'Note added successfully.'
-    setTimeout(() => { successMsg.value = '' }, 3000)
-    await loadTopicSlots(selectedTopicID.value)
+    await saveNote(slot, content, true)
+    if (!isComponentMounted || selectedTopicID.value !== topicID) return
+    closeAddNoteCard()
+    showSuccess('Note added successfully.')
+    await loadTopicSlots(topicID, true)
   } catch (err) {
-    console.error('[NOTES] Failed to create custom note:', err)
-    errorMsg.value = 'Failed to create note.'
+    if (isComponentMounted && selectedTopicID.value === topicID) errorMsg.value = err.message || 'Failed to create note.'
   } finally {
     savingNewNote.value = false
   }
@@ -1645,22 +1536,12 @@ async function markSlotReviewed(slot) {
       return
     }
 
-    const nextReviewedAt = isCurrentlyReviewed ? 0 : Math.floor(Date.now() / 1000)
-    slot.last_reviewed_at = nextReviewedAt
-
-    // Also update notesMap entry so sidebar topic dot dynamically updates
-    if (slot.topic_id && notesMap.value[slot.topic_id]) {
-      const topicNotes = notesMap.value[slot.topic_id]
-      const noteEntry = topicNotes.find(
-        (n) => n.start_page === slot.start_page && n.end_page === slot.end_page
-      )
-      if (noteEntry) {
-        noteEntry.last_reviewed_at = nextReviewedAt
-      }
+    const lastReviewedAt = isCurrentlyReviewed ? 0 : Math.floor(Date.now() / 1000)
+    updateNote({ ...slot, last_reviewed_at: lastReviewedAt })
+    if (isComponentMounted && selectedTopicID.value === slot.topic_id) {
+      showSuccess(isCurrentlyReviewed ? 'Marked as unreviewed.' : 'Marked as reviewed.')
+      await loadTopicSlots(slot.topic_id, true)
     }
-
-    successMsg.value = isCurrentlyReviewed ? 'Marked as unreviewed.' : 'Marked as reviewed.'
-    setTimeout(() => { successMsg.value = '' }, 3000)
   } catch (err) {
     console.error('[NOTES] Failed to toggle reviewed status:', err)
     errorMsg.value = isCurrentlyReviewed ? 'Failed to unmark reviewed.' : 'Failed to mark reviewed.'
@@ -1693,12 +1574,7 @@ watch(
     const queryTopic = newQuery.topicId || newQuery.topic_id
     if (queryTopic && queryTopic !== selectedTopicID.value) {
       const found = allTopics.value.find((t) => t.topic_id === queryTopic)
-      if (found) {
-        selectTopic(found)
-      } else {
-        selectedTopicID.value = queryTopic
-        loadTopicSlots(queryTopic)
-      }
+      selectTopic(found || { topic_id: queryTopic })
     }
   }
 )
@@ -1711,7 +1587,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   isComponentMounted = false
-  clearNotesPolling()
+  clearTimeout(successTimer)
   window.removeEventListener('settings-updated', handleExternalSettingsUpdated)
 })
 </script>
@@ -1853,6 +1729,8 @@ onUnmounted(() => {
 /* Book Node Header */
 .book-node-header {
   display: flex;
+  text-align: start;
+  font: inherit;
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
@@ -1869,7 +1747,7 @@ onUnmounted(() => {
   border-color: var(--outline-variant);
 }
 
-.chevron-btn {
+.book-node-chevron {
   background: transparent;
   border: none;
   color: var(--muted-text);
@@ -1906,9 +1784,9 @@ onUnmounted(() => {
 }
 
 .book-progress-pill.all-ready {
-  background: color-mix(in srgb, #10b981 15%, transparent);
-  color: #10b981;
-  border-color: color-mix(in srgb, #10b981 30%, transparent);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
 }
 
 /* Chapter Sublist */
@@ -1983,7 +1861,7 @@ onUnmounted(() => {
 }
 
 .chapter-reviewed-tag {
-  color: #10b981;
+  color: var(--success);
   font-weight: 600;
   font-size: 10.5px;
 }
@@ -2002,12 +1880,12 @@ onUnmounted(() => {
 }
 
 .dot-reviewed {
-  background: #10b981;
+  background: var(--success);
   box-shadow: 0 0 5px rgba(16, 185, 129, 0.4);
 }
 
 .dot-unreviewed {
-  background: #f59e0b;
+  background: var(--warning);
   box-shadow: 0 0 5px rgba(245, 158, 11, 0.4);
 }
 
@@ -2245,7 +2123,7 @@ onUnmounted(() => {
 }
 
 .success-banner {
-  background: color-mix(in srgb, #10b981 15%, var(--surface));
+  background: color-mix(in srgb, var(--success) 15%, var(--surface));
   color: #059669;
   border: 1px solid var(--outline-variant);
 }
@@ -2404,7 +2282,7 @@ onUnmounted(() => {
   gap: 4px;
   font-size: 11px;
   font-weight: 600;
-  color: #10b981;
+  color: var(--success);
 }
 
 .session-card-actions {
@@ -2459,13 +2337,13 @@ onUnmounted(() => {
 }
 
 .icon-btn-pill.success {
-  background: color-mix(in srgb, #10b981 12%, transparent);
-  color: #10b981;
-  border-color: color-mix(in srgb, #10b981 25%, transparent);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 25%, transparent);
 }
 
 .icon-btn-pill.success:hover:not(:disabled) {
-  background: color-mix(in srgb, #10b981 20%, transparent);
+  background: color-mix(in srgb, var(--success) 20%, transparent);
 }
 
 .icon-btn-pill.mark-review-btn {
@@ -2475,9 +2353,9 @@ onUnmounted(() => {
 }
 
 .icon-btn-pill.mark-review-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, #10b981 10%, var(--surface-container-high));
-  color: #10b981;
-  border-color: color-mix(in srgb, #10b981 40%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, var(--surface-container-high));
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 40%, transparent);
 }
 
 /* Card Body */
@@ -2765,8 +2643,8 @@ onUnmounted(() => {
 }
 
 .auto-notes-status-badge.badge-active {
-  background: color-mix(in srgb, #10b981 20%, transparent);
-  color: #10b981;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: var(--success);
   border: 1px solid var(--outline-variant);
 }
 

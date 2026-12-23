@@ -926,6 +926,18 @@ func (a *App) UpdateStudyNote(topicID string, startPage, endPage int, content st
 	}
 }
 
+// CreateStudyNote creates a note without replacing an existing note for the same range.
+func (a *App) CreateStudyNote(topicID string, startPage, endPage int, content string) map[string]interface{} {
+	if a.studyService == nil {
+		return map[string]interface{}{"error": "study service not initialized"}
+	}
+	note, err := a.studyService.CreateTopicStudyNote(topicID, startPage, endPage, content)
+	if err != nil {
+		return map[string]interface{}{"error": err.Error()}
+	}
+	return map[string]interface{}{"success": true, "note": note}
+}
+
 // ReorderTopicStudyNotes updates the display order of note slots for a topic.
 func (a *App) ReorderTopicStudyNotes(topicID string, slots []models.NoteSlotRange) map[string]interface{} {
 	if a.studyService == nil {
@@ -1014,4 +1026,3 @@ func (a *App) OpenNotesFolder(notebookID, topicID string) map[string]interface{}
 		"path":    absPath,
 	}
 }
-

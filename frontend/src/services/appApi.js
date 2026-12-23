@@ -661,6 +661,10 @@ export function updateStudyNote(topicID, startPage = 0, endPage = 0, content = '
   }
 }
 
+export function createStudyNote(topicID, startPage, endPage, content) {
+  return appBridge().CreateStudyNote(topicID, startPage, endPage, content)
+}
+
 export function reorderTopicStudyNotes(topicID, slots = []) {
   try {
     const payload = slots.map((s) => ({

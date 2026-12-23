@@ -1,5 +1,15 @@
 @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 
+:root {
+  --success: #247442;
+  --warning: #9a5800;
+}
+
+:root[data-theme^='dark-'] {
+  --success: #6bdb9b;
+  --warning: #ffc266;
+}
+
 :root,
 [data-theme='light-classic'] {
   --background: #f9f9fb;

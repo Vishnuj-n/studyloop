@@ -2,6 +2,7 @@ package study
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -321,6 +322,10 @@ func (s *StudyService) GetNoteFilePath(topicID, notebookID string, startPage, en
 
 // SaveNoteToDisk writes a TopicStudyNote to disk with YAML frontmatter, creating the parent folder and assets folder.
 func (s *StudyService) SaveNoteToDisk(note models.TopicStudyNote) (string, error) {
+	return s.writeNoteToDisk(note, false)
+}
+
+func (s *StudyService) writeNoteToDisk(note models.TopicStudyNote, createOnly bool) (string, error) {
 	folderPath, assetsPath := s.GetTopicNoteFolder(note.TopicID, note.NotebookID)
 	if err := os.MkdirAll(folderPath, 0755); err != nil {
 		return "", fmt.Errorf("failed to create note folder: %w", err)
@@ -329,13 +334,7 @@ func (s *StudyService) SaveNoteToDisk(note models.TopicStudyNote) (string, error
 		return "", fmt.Errorf("failed to create assets folder: %w", err)
 	}
 
-	var fileName string
-	if note.StartPage == 0 && note.EndPage == 0 {
-		fileName = "chapter_summary.md"
-	} else {
-		fileName = fmt.Sprintf("pages_%d_%d.md", note.StartPage, note.EndPage)
-	}
-	filePath := filepath.Join(folderPath, fileName)
+	filePath := s.GetNoteFilePath(note.TopicID, note.NotebookID, note.StartPage, note.EndPage)
 
 	if note.CreatedAt == "" {
 		note.CreatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -347,8 +346,25 @@ func (s *StudyService) SaveNoteToDisk(note models.TopicStudyNote) (string, error
 	}
 
 	formatted := FormatMarkdownNote(note)
-	if err := os.WriteFile(filePath, []byte(formatted), 0644); err != nil {
-		return "", fmt.Errorf("failed to write markdown note to disk: %w", err)
+	if !createOnly {
+		if err := os.WriteFile(filePath, []byte(formatted), 0644); err != nil {
+			return "", fmt.Errorf("failed to write markdown note to disk: %w", err)
+		}
+		return filePath, nil
+	}
+
+	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if os.IsExist(err) {
+		return "", fmt.Errorf("a note already exists for this page range")
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to create markdown note: %w", err)
+	}
+	_, writeErr := file.WriteString(formatted)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(filePath)
+		return "", fmt.Errorf("failed to write markdown note: %w", errors.Join(writeErr, closeErr))
 	}
 	return filePath, nil
 }
@@ -749,91 +765,95 @@ func (s *StudyService) GetTopicStudyNoteSlots(topicID string) ([]models.TopicStu
 	slotsMap := make(map[string]models.TopicStudyNote)
 
 	// 1. Scan directory on disk for all existing .md note files
-	if entries, err := os.ReadDir(folderPath); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".md") {
-				continue
-			}
-
-			filePath := filepath.Join(folderPath, entry.Name())
-			data, readErr := os.ReadFile(filePath)
-			if readErr != nil {
-				continue
-			}
-
-			// Parse start and end page from file name if named pages_<start>_<end>.md
-			startP, endP := 0, 0
-			nameNoExt := strings.TrimSuffix(entry.Name(), ".md")
-			if strings.HasPrefix(nameNoExt, "pages_") {
-				parts := strings.Split(strings.TrimPrefix(nameNoExt, "pages_"), "_")
-				if len(parts) == 2 {
-					sP, _ := strconv.Atoi(parts[0])
-					eP, _ := strconv.Atoi(parts[1])
-					startP = sP
-					endP = eP
-				}
-			}
-
-			fallback := models.TopicStudyNote{
-				ID:                 fmt.Sprintf("note-%s-%d-%d", utils.MD5Hex(tID), startP, endP),
-				TopicID:            tID,
-				TopicTitle:         tTitle,
-				NotebookID:         nbID,
-				NotebookTitle:      nbTitle,
-				StartPage:          startP,
-				EndPage:            endP,
-				FilePath:           filePath,
-				RelativeFolderPath: s.GetTopicRelativeFolder(tID, nbID),
-			}
-
-			note := ParseMarkdownNote(string(data), fallback)
-			if note.TopicID != "" && tID != "" && note.TopicID != tID {
-				continue
-			}
-			note.FilePath = filePath
-			if note.TopicID == "" {
-				note.TopicID = tID
-			}
-			if note.TopicTitle == "" {
-				note.TopicTitle = tTitle
-			} else {
-				note.TopicTitle = utils.CleanTopicTitle(note.TopicTitle)
-			}
-			if note.NotebookID == "" {
-				note.NotebookID = nbID
-			}
-			if note.NotebookTitle == "" {
-				note.NotebookTitle = nbTitle
-			}
-			if note.RelativeFolderPath == "" {
-				note.RelativeFolderPath = s.GetTopicRelativeFolder(note.TopicID, note.NotebookID)
-			}
-
-			key := fmt.Sprintf("%d_%d", note.StartPage, note.EndPage)
-			if note.StartPage == 0 && note.EndPage == 0 && nameNoExt != "chapter_summary" {
-				key = nameNoExt
-			}
-			slotsMap[key] = note
+	entries, err := os.ReadDir(folderPath)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to list study notes: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".md") {
+			continue
 		}
+
+		filePath := filepath.Join(folderPath, entry.Name())
+		data, readErr := os.ReadFile(filePath)
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read study note %s: %w", entry.Name(), readErr)
+		}
+
+		// Parse start and end page from file name if named pages_<start>_<end>.md
+		startP, endP := 0, 0
+		nameNoExt := strings.TrimSuffix(entry.Name(), ".md")
+		if strings.HasPrefix(nameNoExt, "pages_") {
+			parts := strings.Split(strings.TrimPrefix(nameNoExt, "pages_"), "_")
+			if len(parts) == 2 {
+				sP, _ := strconv.Atoi(parts[0])
+				eP, _ := strconv.Atoi(parts[1])
+				startP = sP
+				endP = eP
+			}
+		}
+
+		fallback := models.TopicStudyNote{
+			ID:                 fmt.Sprintf("note-%s-%d-%d", utils.MD5Hex(tID), startP, endP),
+			TopicID:            tID,
+			TopicTitle:         tTitle,
+			NotebookID:         nbID,
+			NotebookTitle:      nbTitle,
+			StartPage:          startP,
+			EndPage:            endP,
+			FilePath:           filePath,
+			RelativeFolderPath: s.GetTopicRelativeFolder(tID, nbID),
+		}
+
+		note := ParseMarkdownNote(string(data), fallback)
+		if note.TopicID != "" && tID != "" && note.TopicID != tID {
+			continue
+		}
+		note.FilePath = filePath
+		if note.TopicID == "" {
+			note.TopicID = tID
+		}
+		if note.TopicTitle == "" {
+			note.TopicTitle = tTitle
+		} else {
+			note.TopicTitle = utils.CleanTopicTitle(note.TopicTitle)
+		}
+		if note.NotebookID == "" {
+			note.NotebookID = nbID
+		}
+		if note.NotebookTitle == "" {
+			note.NotebookTitle = nbTitle
+		}
+		if note.RelativeFolderPath == "" {
+			note.RelativeFolderPath = s.GetTopicRelativeFolder(note.TopicID, note.NotebookID)
+		}
+
+		key := fmt.Sprintf("%d_%d", note.StartPage, note.EndPage)
+		if note.StartPage == 0 && note.EndPage == 0 && nameNoExt != "chapter_summary" {
+			key = nameNoExt
+		}
+		slotsMap[key] = note
 	}
 
 	// 2. Discover completed and active reading session ranges from study_queue (to offer empty cards with "Generate" button)
 	if s.repo != nil {
-		if sessions, err := s.repo.GetCompletedReadingSessionsForTopic(topicID); err == nil {
-			for _, sess := range sessions {
-				key := fmt.Sprintf("%d_%d", sess.StartPage, sess.EndPage)
-				if _, exists := slotsMap[key]; !exists {
-					slotsMap[key] = models.TopicStudyNote{
-						ID:                 fmt.Sprintf("note-%s-%d-%d", utils.MD5Hex(tID), sess.StartPage, sess.EndPage),
-						TopicID:            tID,
-						TopicTitle:         tTitle,
-						NotebookID:         nbID,
-						NotebookTitle:      nbTitle,
-						StartPage:          sess.StartPage,
-						EndPage:            sess.EndPage,
-						RelativeFolderPath: s.GetTopicRelativeFolder(tID, nbID),
-						Content:            "",
-					}
+		sessions, err := s.repo.GetCompletedReadingSessionsForTopic(topicID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load reading sessions: %w", err)
+		}
+		for _, sess := range sessions {
+			key := fmt.Sprintf("%d_%d", sess.StartPage, sess.EndPage)
+			if _, exists := slotsMap[key]; !exists {
+				slotsMap[key] = models.TopicStudyNote{
+					ID:                 fmt.Sprintf("note-%s-%d-%d", utils.MD5Hex(tID), sess.StartPage, sess.EndPage),
+					TopicID:            tID,
+					TopicTitle:         tTitle,
+					NotebookID:         nbID,
+					NotebookTitle:      nbTitle,
+					StartPage:          sess.StartPage,
+					EndPage:            sess.EndPage,
+					RelativeFolderPath: s.GetTopicRelativeFolder(tID, nbID),
+					Content:            "",
 				}
 			}
 		}
@@ -939,6 +959,49 @@ func (s *StudyService) UpdateTopicStudyNote(topicID string, startPage, endPage i
 
 	_, err := s.SaveNoteToDisk(note)
 	return err
+}
+
+// CreateTopicStudyNote writes a new note for an unused page range.
+func (s *StudyService) CreateTopicStudyNote(topicID string, startPage, endPage int, content string) (*models.TopicStudyNote, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return nil, fmt.Errorf("topic ID is required")
+	}
+	if startPage < 0 || endPage < startPage {
+		return nil, fmt.Errorf("enter a valid page range")
+	}
+	if strings.TrimSpace(content) == "" {
+		return nil, fmt.Errorf("note content is required")
+	}
+
+	nbID, nbTitle, tID, tTitle := s.resolveNotebookAndTopicTitles(topicID, "")
+	slots, err := s.GetTopicStudyNoteSlots(topicID)
+	if err != nil {
+		return nil, err
+	}
+	for _, slot := range slots {
+		if slot.StartPage == startPage && slot.EndPage == endPage && (slot.FilePath != "" || slot.IsGenerating) {
+			return nil, fmt.Errorf("a note already exists or is generating for this page range")
+		}
+	}
+	if s.IsTopicNoteGenerating(tID, nbID, startPage, endPage) {
+		return nil, fmt.Errorf("a note is generating for this page range")
+	}
+
+	note := models.TopicStudyNote{
+		ID:            fmt.Sprintf("note-%s-%d-%d", utils.MD5Hex(tID), startPage, endPage),
+		TopicID:       tID,
+		TopicTitle:    tTitle,
+		NotebookID:    nbID,
+		NotebookTitle: nbTitle,
+		StartPage:     startPage,
+		EndPage:       endPage,
+		Content:       content,
+	}
+	if _, err := s.writeNoteToDisk(note, true); err != nil {
+		return nil, err
+	}
+	return s.GetTopicStudyNoteForRange(topicID, startPage, endPage)
 }
 
 // GetNotesByNotebook scans markdown files on disk for all topics in a notebook (or all notebooks).

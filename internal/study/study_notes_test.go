@@ -298,18 +298,18 @@ func TestExtractUserNotesSection(t *testing.T) {
 			expected: "",
 		},
 		{
-			name: "ai note with My Notes",
-			input: "### Core Concept & Motivation\nDistributed consensus.\n\n### My Notes\n- Custom point 1\n- Custom point 2",
+			name:     "ai note with My Notes",
+			input:    "### Core Concept & Motivation\nDistributed consensus.\n\n### My Notes\n- Custom point 1\n- Custom point 2",
 			expected: "### My Notes\n- Custom point 1\n- Custom point 2",
 		},
 		{
-			name: "pure manual user note",
-			input: "- Read pages 10-20\n- Diagram pasted: ![alt](assets/pic.png)",
+			name:     "pure manual user note",
+			input:    "- Read pages 10-20\n- Diagram pasted: ![alt](assets/pic.png)",
 			expected: "### My Notes\n- Read pages 10-20\n- Diagram pasted: ![alt](assets/pic.png)",
 		},
 		{
-			name: "ai note without user notes",
-			input: "### Core Concept & Motivation\nLinearizability.\n\n### Key Mechanisms & Principles\n- 2PC\n- Raft",
+			name:     "ai note without user notes",
+			input:    "### Core Concept & Motivation\nLinearizability.\n\n### Key Mechanisms & Principles\n- 2PC\n- Raft",
 			expected: "",
 		},
 	}
@@ -490,5 +490,27 @@ func TestGenerateTopicStudyNoteForRange_ReadingOrder(t *testing.T) {
 	}
 	if !(p1 < p2a && p2a < p2b && p2b < p3) {
 		t.Fatalf("expected reading order (page ASC, ID ASC), got indices p1=%d p2a=%d p2b=%d p3=%d", p1, p2a, p2b, p3)
+	}
+}
+
+func TestCreateTopicStudyNotePreservesExistingRange(t *testing.T) {
+	service := &StudyService{notesDir: t.TempDir()}
+	if _, err := service.CreateTopicStudyNote("chapter", 0, 12, "Original text"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateTopicStudyNote("chapter", 0, 12, "Replacement text"); err == nil {
+		t.Fatal("expected a duplicate-range error")
+	}
+	note, err := service.GetTopicStudyNoteForRange("chapter", 0, 12)
+	if err != nil || note == nil || note.Content != "Original text" {
+		t.Fatalf("original note was not preserved: note=%+v err=%v", note, err)
+	}
+
+	if err := service.UpdateTopicStudyNote("chapter", 0, 12, "Edited text"); err != nil {
+		t.Fatal(err)
+	}
+	note, err = service.GetTopicStudyNoteForRange("chapter", 0, 12)
+	if err != nil || note == nil || note.Content != "Edited text" {
+		t.Fatalf("edit did not update the range: note=%+v err=%v", note, err)
 	}
 }
