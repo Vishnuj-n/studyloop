@@ -51,7 +51,7 @@
 - [x] Delta sync + settings
 
 ### Sprint 16: Milestone Exams, AI Cleanup & Dashboard Metrics [DONE]
-- [x] `MILESTONE_EXAM` task type — aggregate exam every 10 quizzes per notebook
+- [x] `MILESTONE_EXAM` task type — cumulative chapter exam ([current trigger](APP_FLOW.md#6-milestone-exam))
 - [x] Milestone exam payload with correctness flags + deduplication
 - [x] `CleanTopicTitle` utility — formats raw topic IDs to human-readable titles
 - [x] AI cleanup fallback — graceful degradation when LLM fails during chapter cleanup
@@ -59,7 +59,7 @@
 - [x] `GetAllTopics` enhanced with page ranges + clean titles
 - [x] `GetQuestionsForQuizAttempts` repo method for milestone exam question retrieval
 - [x] Flashcard generation retry logic with topic/page validation
-- [x] FLASHCARD_SYNC → FLASHCARD_GENERATE rename across codebase
+- [x] Dedicated `FLASHCARD_GENERATE` task for local flashcard generation and retry
 
 ---
 
@@ -112,17 +112,7 @@ All progression: `study_queue`
 
 **Task Lifecycle:** `PENDING → ACTIVE → COMPLETED` (or `FAILED`/`SKIPPED`)
 
-**Priority Order:**
-1. `FLASHCARD_GENERATE` — cloud sync recovery
-2. `SOCRATIC_REMEDIAL` — rescue lane
-3. `FLASHCARD_REVIEW` — spaced repetition
-4. `REREAD` — remediation
-5. `QUIZ` — assessment
-6. `MILESTONE_EXAM` — cumulative mastery exam (after 10 quizzes)
-7. `READING` — content
-8. `EXAMINER` — mastery verification
-
-**Ordering:** task type priority → notebook priority → task priority → creation time (FIFO).
+See [APP_FLOW.md](APP_FLOW.md) for queue ordering, reading rotation, and milestone rules and [SCHEMA.md](SCHEMA.md) for the queue fields.
 
 ## Terminology
 

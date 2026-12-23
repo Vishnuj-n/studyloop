@@ -8,7 +8,7 @@ This document records the empirical benchmark results across StudyLoop's core pe
 
 | Performance Pipeline | Evaluated Methods | 🏆 Winner / Best Strategy | Key Performance Characteristic |
 | :--- | :--- | :--- | :--- |
-| **Go Native PDF Extraction** | Sequential, Stream Reader, Parallel Shared, Independent Handles (2/4/16w), In-Memory Preload (4/16/32w), Adaptive Chunks | **In-Memory Preload + 2x CPU Workers / Parallel Handles** | **`~2.87s` for 1,000 pages (~347.6 p/s, 8.6x–25.6x speedup)** |
+| **Go Native PDF Extraction** | Sequential, Stream Reader, Parallel Shared, Independent Handles (2/4/16w), In-Memory Preload (4/16/32w), Adaptive Chunks | **In-Memory Preload + 2x CPU Workers / Parallel Handles** | **`~2.87s` for 1,000 pages (~347.6 p/s, historical baseline-dependent speedup)** |
 | **Deep PDF Ingestion (PyMuPDF)** | Sequential, ThreadPools (2/4/8/16/32w), 1-Page/Thread, Adaptive Degradation, ProcessPool | **Adaptive Degradation (`max(2, CPU)` workers)** | **`7.45s` (1.3 p/s, 5.62x speedup)**; eliminates straggler pages |
 | **SQLite Bulk Writes (5,000 rows)** | Auto-Commit, Single Tx (DELETE mode), Single Tx (WAL mode), Chunked Tx (500), Multi-Row VALUES (250) | **Single Tx + Prepared Statements (WAL mode)** | **`45ms – 57ms` (88,000–111,000 rows/s, >500x speedup)** |
 | **Search / RAG Query Latency** | Table Scan (`LIKE`), Inverted Index, Brute-Force Vector Cosine (384d), Hybrid RRF | **Hybrid RRF (Lexical + Vector + RRF)** | **`5.33ms / query` (187.4 q/s)** with zero server/Docker overhead |
@@ -21,9 +21,9 @@ This document records the empirical benchmark results across StudyLoop's core pe
 The optimal Go concurrency strategy shifts depending on **document size / page count**:
 
 * **Small Documents / Syllabus (< 50 pages)**: **Parallel Independent Handles (4 workers)** wins (`46ms`, ~654 pages/sec) because in-memory whole-file byte buffer copying has minor setup overhead.
-* **Large Textbooks (300 to 1,000+ pages)**: **In-Memory Preload + 2x CPU Workers (32 goroutines)** wins (`2.877s` for 1,000 pages, **347.6 pages/sec**, 8.6x–25.6x speedup) because single-pass in-memory buffering completely eliminates repeated disk seek/lock contention across thousands of pages.
+* **Large Textbooks (300 to 1,000+ pages)**: **In-Memory Preload + 2x CPU Workers (32 goroutines)** wins (`2.877s` for 1,000 pages, **347.6 pages/sec**, historical baseline-dependent speedup) because single-pass in-memory buffering completely eliminates repeated disk seek/lock contention across thousands of pages.
 
-### 📊 Results Matrix (Large 1,000-Page Textbook vs. 30-Page Section)
+### Historical Results for a 1,000-Page Textbook and a 30-Page Section
 
 | Strategy / Concurrency Mode | 1,000-Page Time | 1,000-Page Speed | 30-Page Time | 30-Page Speed | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -77,15 +77,17 @@ Evaluated on `learning go.pdf` across 10 pages on a 16-core CPU machine comparin
 
 ### ⚡ Architectural Decision & Solution
 * **Implemented in `extensions/deep_pdf/ingest.py`**: Adaptive Degradation with `max(2, os.cpu_count())` workers.
-* **Non-Blocking Background Flow & Zero-Copy Path** (`doc/solutions/2026-08-25-non-blocking-deep-pdf-extraction-and-ingestion-reuse.md`, `2026-08-28-deep-structured-pdf-zero-copy-and-freeze-fix.md`): Native OS file dialog (`SelectAndUploadDeepStructuredPDF`), zero JavaScript heap serialization, background execution with `ingestion-progress` events, and explicit `extraction_engine: 'deep_structured'` tracking.
+* **Non-Blocking Background Flow & Zero-Copy Path** (`doc/solutions/2026-08-25-non-blocking-deep-pdf-extraction-and-ingestion-reuse.md`, `2026-08-28-deep-structured-pdf-zero-copy-and-freeze-fix.md`): Native OS file dialog (`UploadStructuredPDF`), zero JavaScript heap serialization, background execution with `ingestion-progress` events, and explicit `extraction_engine: 'deep_structured'` tracking.
 
 ---
 
 ## 4. Go Native Extractor vs. Deep Structured Markdown Parser
 
+The table draws timings from two runs with different page counts, workloads, and output formats. A relative speedup requires a run on the same pages.
+
 | Feature / Metric | Go Native (`ledongthuc/pdf`) | Deep PDF Engine (`PyMuPDF4LLM`) |
 | :--- | :---: | :---: |
-| **Execution Time (10 pages)** | **`~0.046s – 1.35s` (5.5x–20x faster)** | **`7.45s`** |
+| **Recorded timing** | **`0.046s`** for the 30-page section above (4 workers) | **`7.446s`** for the separate 10-page run above (16 workers) |
 | **Runtime Dependency** | **Zero** (Compiled into Go `.exe`) | Python Extension Sidecar (`uv`-managed) |
 | **Output Format** | Plain unformatted text | Semantic Markdown (`#`, `##`, `\| Table \|`) |
 | **Table Extraction** | ❌ Interleaved / Broken | ✅ Structured Markdown Tables |
@@ -146,7 +148,7 @@ Evaluated across chunk size variations (`100` to `1,200` words) using `asset/mod
 ### ⚡ Architectural Rules for RAG
 1. **Target Chunk Size**: ~500 words (bounds: `[350, 650]` words).
 2. **Markdown-Aware Splitting**: `SplitMarkdownIntoChunks` preserves `#`/`##` headings, tables (`|---|`), and code blocks (`` ``` ``) as indivisible semantic units.
-3. **Session Window**: ~2,500 – 3,000 words per reading task session.
+3. **Session Window**: Configurable reading session target, default 3,000 words (see app_settings.go).
 4. **Local Runtime**: ONNX INT8 + SQLite `vec0.dll` executing in-process with zero network dependency.
 
 ---
@@ -201,7 +203,3 @@ Evaluated the **LLMLingua-2 (110M BERT base multilingual meetingbank)** model us
 2. **Single Resident Model**: A single resident model instance handles sequential sub-chunks in memory, maintaining a capped ~250MB footprint.
 3. **Chunking Speedup**: Processing 5,000 words in 500-word chunks is **over 3x faster** (11.95s vs 40.24s) due to localized quadratic attention complexity ($O(N^2)$ per window).
 4. **Progressive SQLite Persistence**: In [`internal/study/compression_service.go`](../internal/study/compression_service.go), batches of 10 chunks are committed immediately to SQLite, ensuring partial progress is preserved across application restarts.
-
-
-
-

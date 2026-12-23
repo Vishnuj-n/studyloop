@@ -1,5 +1,4 @@
 # Agent Map: Component Responsibilities
-- **Legacy term note:** `blocks` replaced by `chunks`. API still uses `block_id` for chunk identifier. See `doc/SCHEMA.md` for mapping.
 
 ## Overview
 
@@ -8,456 +7,38 @@ Strict module boundaries for Persistent Queue Architecture. Each module has exac
 Canonical checkpoint flow:
 Dashboard -> Reader -> Quiz -> Dashboard
 
-Reader completes reading task only. Backend generates + activates QUIZ follow-up task. Dashboard regains ownership after quiz submission + evaluation. Any Reader → Quiz handoff queue-owned, applies only to generated follow-up quiz tasks.
+The Reader requests completion through the backend. The backend prepares the quiz payload and persists the follow-up task. The UI can then open that task or return to the Dashboard.
 
 - **Reading Layer**: Reading, Quiz, Reread (immediate comprehension validation).
 - **Retention Layer**: Flashcards, Examiner, FSRS (long-term retention scheduling).
 
-**Orchestration Constraints:** See Queue Router section for comprehensive list of prohibited orchestration behaviors. Individual modules focus on specific responsibilities only.
+See [APP_FLOW.md](APP_FLOW.md#1-queue-loop-primary-flow) for queue rules and [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for code locations.
 
 ---
 
-## Queue Router (Thin Task Router)
+## Queue and study services
 
-**File:** `internal/study/service.go`
+`internal/study/service.go` coordinates queue access. `queue_transition.go` handles explicit task transitions and follow-up insertion. Task identity and payload determine session context.
 
-**Responsibility:** Route tasks between queue + modules. Lightweight query-and-route layer, not flow engine.
+### Reader and quiz
 
-**Does:**
-- Query `study_queue` for next pending task (deterministic ordering rules)
-- Set task status to `ACTIVE` with `activated_at` timestamp when opened
-- Mount correct module based on `task_type`
-- Pass `block_id` + `related_id` to modules
-- Mark tasks `COMPLETED`, `SKIPPED`, or `FAILED` on module signal
-- Insert follow-up tasks per explicit rules (respecting max reread attempts)
-- Crash recovery: reset stale ACTIVE tasks on startup (30-min timeout)
-- Allow immediate activation of generated QUIZ follow-up tasks after Reader completion when next pending queue item
-- Handle SOCRATIC_REMEDIAL tasks (concept rescue) with queue-blocking semantics
-- Handle FLASHCARD_GENERATE tasks for cloud sync recovery
-- Handle MILESTONE_EXAM tasks (aggregate exams from past quiz attempts)
-- Branch quiz failure logic based on user's `default_remedial_strategy` (Classic vs Fast track)
+`frontend/src/pages/Reader.vue` renders the assigned material and calls the backend to complete reading. `internal/study/quiz_sync.go` generates scoped quizzes and evaluates submissions. The UI presents the resulting task and submits answers. See [APP_FLOW](APP_FLOW.md) for the reading, quiz and remediation paths.
 
-**Explicitly Deterministic:**
-- No adaptive scheduling
-- No hidden state machines
-- All behavior defined by query-time rules in SQL
+### Flashcards and FSRS
 
-**Does NOT:**
-- Manage hidden state machines
-- Proactively schedule flows
-- Own remediation logic
-- Run autonomous pipelines
-- Control dual timers
-- Manage event buses
-- Route arbitrary module-to-module transitions
+`internal/study/flashcard.go` generates cards. `review_session.go` handles session ratings and persistence. See [APP_FLOW.md](APP_FLOW.md#5-flashcards--fsrs) for first-review timing and [local generation retry](APP_FLOW.md#4b-flashcard-generation-retry).
 
-**API:**
-```go
-func GetNextTask() (*Task, error)
-func CompleteTask(taskID string, result TaskResult) error
-func GetTaskContext(taskID string) (*TaskContext, error)
-```
+### Examiner and Socratic tutoring
 
----
+`internal/study/examiner.go` handles written assessment. `milestone.go` compiles eligible prior quiz questions for milestone exams. `socratic.go` supports tutoring; the external rescue flow provides a prompt and records completion before a fresh quiz.
 
-## Reader Module
+### Ingestion and retrieval
 
-**File:** `frontend/src/pages/Reader.vue` + `internal/study/reader_ai.go`
+`internal/notebook/` handles document and video ingestion, chapter detection and chunk creation. `internal/retrieval/` handles context retrieval. `internal/llm/` provides model access and credentials handling.
 
-**Responsibility:** Render PDF, structured Markdown, and YouTube lecture content for reading/study (execution surface only, Reading Layer)
+### Dashboard and persistence
 
-**Does:**
-- Display content from `block_id`
-- Open to `start_page` or video chapter (authoritative entry point)
-- Render PDF view, Markdown reader (`MarkdownReader.vue`), or YouTube video reader with transcript drawer (`YouTubeReader.vue`)
-- Show assigned page/chapter range (`start_page` to `end_page`)
-- Track reading progress (`current_page_cursor` for information only)
-- Provide "Complete Session" button (always enabled during active task)
-- Call "Complete" when user signals completion (trust-based)
-- Provide "Ask AI" panel (RAG)
-- Complete reading task only
-
-**Does NOT:**
-- Generate quizzes
-- Schedule next tasks
-- Know about other modules
-- Validate or gate completion
-- Own progression semantics
-- Enforce page-completion validation
-- Route to other modules
-- Require returning to Dashboard before generated QUIZ task is mounted
-
-Generated follow-up QUIZ tasks may activate immediately after Reader completion through queue loop only.
-
-**API:**
-```go
-func GetBlockContent(blockID string) (*BlockContent, error)
-func MarkBlockRead(blockID string, progress int) error
-```
-
-**Props from Queue Router:**
-- `block_id`: Content to display
-- `related_id`: Topic context
-- `start_page`: Page to open (authoritative)
-- `end_page`: Informational page bound
-
----
-
-## Quiz Module
-
-**File:** `frontend/src/pages/Quiz.vue` + `internal/study/quiz_sync.go`
-
-**Responsibility:** Display + score quizzes (execution surface only, Reading Layer)
-
-**Does:**
-- Load quiz from `block_id` (quiz_set reference)
-- Display questions
-- Collect answers
-- Calculate score
-- Return pass/fail
-- Handle `GENERATING`, `READY`, `FAILED` generation states
-- Show explicit error for `FAILED` generation
-- Drive queue follow-up outcomes after submission/evaluation (e.g., reread insertion)
-
-**Important**: Quizzes validate immediate comprehension, do NOT update FSRS memory state.
-
-**Does NOT:**
-- Generate quizzes (synchronous LLM call happens before task creation)
-- Insert follow-up tasks
-- Know about Reader module
-- Silently handle generation failures
-- Own workflow orchestration
-
-**API:**
-```go
-func GetQuizSet(blockID string) (*QuizSet, error)
-func SubmitQuiz(blockID string, answers []Answer) (*QuizResult, error)
-```
-
-**Props from Queue Router:**
-- `block_id`: Quiz set to display
-- `related_id`: Topic for context
-
-**Returns to Queue Router:**
-- Score (0-100)
-- Passed (boolean)
-
----
-
-## Flashcard Module
-
-**File:** `frontend/src/pages/Flashcards.vue` + `internal/study/flashcard.go`
-
-**Responsibility:** Render + rate flashcards (execution surface only, Retention Layer)
-
-**Does:**
-- Load cards for review from `block_id` (one task = all due cards in block)
-- Display card front
-- Flip to show answer
-- Capture rating (Again/Hard/Good/Easy)
-- Send ratings to FSRS
-- Complete task after reviewing all due cards in block
-
-**Does NOT:**
-- Calculate next review dates (FSRS does this)
-- Create one task per flashcard
-- Know about other modules
-
-**API:**
-```go
-func GetDueCards(blockID string) ([]Card, error)
-func RateCard(cardID string, rating Rating) error
-func SuspendFlashcard(taskID string, cardID string) (int, error)
-```
-
-**Props from Queue Router:**
-- `block_id`: Card set to review
-
----
-
-## FSRS Service
-
-**File:** `internal/scheduler/fsrs.go`
-
-**Responsibility:** Scheduling algorithm for long-term retention (Retention Layer)
-
-**Does:**
-- Calculate next review intervals
-- Update card state
-- Determine when cards are due
-- Provide due card list
-
-**Does NOT:**
-- Orchestrate review sessions
-- Insert queue tasks
-- Manage UI state
-
-**Note:** FSRS = scheduling algorithm only. Queue coordination + task insertion handled by Queue Router.
-
-**API:**
-```go
-func CalculateNextReview(currentState FSRSState, rating int) FSRSResult
-func GetDueCards(topicID string) ([]Card, error)
-func LogReview(cardID string, rating int) error
-```
-
-**Called By:**
-- Queue Router (when creating review tasks)
-- Flashcard module (when rating cards)
-
----
-
-## Examiner Module
-
-**File:** `frontend/src/pages/WrittenAssessment.vue` + `internal/study/examiner.go`
-
-**Responsibility:** Written assessments (Retention Layer)
-
-**Does:**
-- Display written assessment questions
-- Capture written answers
-- Submit for evaluation
-- Show results
-
-**Does NOT:**
-- Trigger automatically
-- Know about other modules
-
-**API:**
-```go
-func GetAssessment(blockID string) (*Assessment, error)
-func SubmitAssessment(blockID string, answers []Answer) (*AssessmentResult, error)
-```
-
-**Props from Queue Router:**
-- `block_id`: Assessment to display
-
----
-
-## SocraticRescue Module
-
-**File:** `frontend/src/pages/SocraticRescue.vue` + `internal/study/queue_transition.go`
-
-**Responsibility:** 2-strike rescue for repeated quiz failures (Rescue Layer)
-
-**Does:**
-- Display source text preview for topic's page range
-- Show pre-engineered Socratic prompt for copy-to-clipboard
-- Provide "I've Completed the Session" button
-- Call `CompleteSocraticRescue(taskID)` on completion
-- Redirect to dashboard (fresh QUIZ task appears in queue)
-
-**Does NOT:**
-- Integrate local LLM (external clipboard only)
-- Generate flashcards (re-quiz does that)
-- Skip or bypass queue ordering
-
-**API:**
-```go
-func (s *StudyService) TransitionTask(ctx context.Context, req TransitionRequest) (TransitionResult, error)
-// Event: EventCompleteSocraticRescue ("COMPLETE_SOCRATIC_RESCUE")
-```
-
-**Backend behavior:**
-- Validates task is SOCRATIC_REMEDIAL + ACTIVE
-- Routes through `TransitionTask(EventCompleteSocraticRescue)` switchboard
-- Marks task COMPLETED
-- Inserts fresh QUIZ task for same topic with `source: "socratic_rescue_requiz"` in payload
-- Transactional — both complete + insert happen atomically
-
-**Props from Queue Router:**
-- `task_id`: SOCRATIC_REMEDIAL task to complete
-
-**Triggered by:**
-- Quiz fail #2 (after 1 reread attempt) → SOCRATIC_REMEDIAL task inserted
-- `external_help_required` flag on topic prevents further rescue cycles
-
-**Flow:**
-1. Student opens rescue page → sees source text + Socratic prompt
-2. Copies prompt to external LLM (e.g., ChatGPT)
-3. Completes Socratic tutoring session externally
-4. Clicks "I've Completed the Session"
-5. Fresh QUIZ task inserted into queue
-
----
-
-## Ingestion Pipeline
-
-**File:** `internal/notebook/` (upload.go, ingestion.go, pdfcpu.go, syllabus.go, deep_pdf.go, markdown_chunker.go, youtube.go)
-
-**Responsibility:** Document / Video → Chunks / Chapters → Queue
-
-**Does:**
-- Extract text from PDF (pdfcpu or PyMuPDF4LLM Markdown parser)
-- Ingest YouTube video transcripts and timestamped chapters via `yt-dlp` extension
-- Extract chapter boundaries (PDF bookmarks, AI syllabus detection, or YouTube chapter marks)
-- Sliding window and Markdown-aware semantic chunking
-- Create chunks in database (legacy docs may call these `blocks`)
-- Insert READING tasks into queue
-- AI cleanup with graceful fallback (LLM failure → bookmark chapters → single "General" chapter)
-- Format topic titles via `CleanTopicTitle` utility
-
-**Does NOT:**
-- Use AI for arbitrary chunking
-- Use non-deterministic boundaries
-
-**API:**
-```go
-func ProcessPDF(filePath string) (*ProcessingResult, error)
-func CreateChunks(text string, topicID string) ([]Chunk, error)
-func InsertReadingTasks(chunks []Chunk) error
-```
-
----
-
-## Dashboard Module
-
-**File:** `frontend/src/pages/Dashboard.vue`
-
-**Responsibility:** Display pending tasks with starvation protection + streak calendar
-
-**Does:**
-- Query queue router for next task (multi-notebook priority biasing)
-- Render task card with priority + notebook context
-- Handle task click → route to module
-- Show empty state when queue clear
-- Apply starvation protection (after N reviews, show reading)
-- Surface quiz generation failures explicitly
-- Regain ownership after quiz submission + evaluation
-- Display Monthly Streak Calendar widget with active day highlighting
-- Show current + longest streak metrics
-- Render Flashcard Reviews Hero Card with due count
-- Provide "Continue Reading" action contexts with "Resume" buttons
-
-**Does NOT:**
-- Calculate priorities (follows queue ordering rules)
-- Schedule tasks
-- Know about module internals
-
-**API:**
-```go
-func GetNextTask() (*Task, error)
-```
-
-**Starvation Protection:**
-- After 5 review tasks, surface 1 READING task
-- Lightweight query-time bias (NOT autonomous orchestration)
-
-**Streak Calendar:**
-- Timezone-aware streak computation
-- Dynamic month layout with weekday alignment
-- Active day highlighting with tooltip overlays
-- Glowing fire icon for today's completion
-
----
-
-## RAG / Ask AI Service
-
-**File:** `internal/retrieval/engine.go`
-
-**Responsibility:** Topic-scoped retrieval + answering
-
-**Does:**
-- Embed user query
-- Retrieve chunks within topic scope
-- Build prompt with context
-- Call LLM
-- Return answer
-
-**Does NOT:**
-- Cross-topic retrieval
-- Maintain conversation memory
-
-**API:**
-```go
-func AskQuestion(topicID string, question string) (*Answer, error)
-func RetrieveContext(topicID string, query string, limit int) ([]Context, error)
-```
-
----
-
-## Database Layer
-
-**File:** `internal/db/`
-
-**Responsibility:** Data persistence
-
-**Does:**
-- CRUD for all tables
-- Transaction management
-- Query execution
-
-**Does NOT:**
-- Business logic
-
----
-
-## Module Interaction Diagram
-
-```
-┌─────────────┐
-│  Dashboard  │
-└──────┬──────┘
-       │ GetNextTask()
-       ▼
-┌─────────────┐     ┌─────────────────────────────────────┐
-│   Queue     │────▶│ study_queue (SQLite source of     │
-│    Router   │     │              truth)                 │
-└──────┬──────┘     └─────────────────────────────────────┘
-       │ Route by task_type
-       ▼
-┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────────┐
-│   Reader    │  │    Quiz     │  │ Flashcards  │  │  Examiner   │  │ SocraticRescue  │
-│             │  │  (+Milestone│  │             │  │             │  │                 │
-│ (No routing │  │   Exam)     │  │ (No routing │  │ (No routing │  │ (No routing     │
-│  logic)     │  │ (No routing │  │  logic)     │  │  logic)     │  │  logic)         │
-│             │  │  logic)     │  │             │  │             │  │                 │
-└──────┬──────┘  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘  └──────┬──────────┘
-       │                │                │                │                 │
-       │ MarkComplete() │ SubmitQuiz()   │ RateCard()     │ Submit()        │ CompleteRescue()
-       │                │ CompleteMilestoneExam()          │                 │
-       └────────────────┴────────────────┴────────────────┴─────────────────┘
-                          │
-                          ▼
-                   ┌─────────────┐
-                   │   Queue     │
-                   │    Router   │
-                   │ (mark task  │
-                   │  complete,  │
-                   │  insert     │
-                   │  follow-up) │
-                   └─────────────┘
-```
-
-Generated Reader → Quiz handoffs flow through queue router only; not direct module-to-module routes.
-
----
-
-## Communication Rules
-
-### Allowed
-
-1. **Module → Queue Router:**
-   - "I am complete"
-   - "Here is my result"
-   - "I need context"
-
-1. **Queue Router → Module:**
-   - "Mount with this context"
-   - "Here is your task data"
-
-3. **Service → Database:**
-   - CRUD operations
-   - Queries
-
-### NOT Allowed
-
-1. **Module → Module:** Direct communication
-2. **Module → Database:** Bypass queue router
-3. **Service → Module:** Services stateless
-4. **Router → Router:** No self-routing
-
----
+`frontend/src/pages/Dashboard.vue` displays queue and progress data. `internal/db/` owns SQLite persistence and transactions. [SCHEMA](SCHEMA.md) owns tables and settings, [DATA_API](DATA_API.md) describes contracts, and [APP_FLOW](APP_FLOW.md) owns progression and milestone triggers.
 
 ## Code Organization
 
@@ -472,7 +53,7 @@ internal/
     reader_ai.go     # Reader AI interactions
     socratic.go       # Socratic tutor session
     review_session.go # Review session management
-    sync.go           # Cloud sync + FLASHCARD_GENERATE task management
+    sync.go           # Classroom sync and analytics transport
     queue_transition.go # Unified task transition switchboard
   scheduler/         # Scheduling algorithms
     fsrs.go          # FSRS spaced repetition algorithm
@@ -480,7 +61,7 @@ internal/
   notebook/          # Upload + ingestion
     upload.go        # PDF upload handling
     ingestion.go     # PDF processing pipeline
-    pdfcpu.go        # PDF text extraction
+    pdfcpu.go        # PDF bookmark metadata helper
     syllabus.go      # Chapter boundary detection
   embeddings/        # Local embedding inference
     onnx.go          # ONNX Runtime embedding model
@@ -496,7 +77,7 @@ internal/
     boot.go          # Startup initialization
     asset_manager.go # Asset validation
   models/            # Domain types
-    models.go        # Task, Block, Quiz types
+    models.go        # Domain types
   utils/             # Shared utilities
     hash.go          # CleanTopicTitle, MD5Hex, FileSHA256
   db/                # Data persistence
@@ -525,8 +106,12 @@ frontend/src/pages/
 
 Each module tested independently:
 
-- **Reader:** Mock block content, test rendering
+- **Reader:** Mock task context, test rendering
 - **Quiz:** Mock quiz set, test scoring
 - **Flashcards:** Mock cards, test rating flow
 - **Queue Router:** Mock database, test routing
 - **FSRS:** Pure algorithm, test scheduling math
+
+## Contract ownership
+
+[SCHEMA](SCHEMA.md) owns persisted tables and settings, [DATA_API](DATA_API.md) owns API contracts, and [APP_FLOW](APP_FLOW.md) owns progression and milestone triggers. The Socratic tutor and external rescue are distinct paths.

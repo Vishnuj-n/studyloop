@@ -1,6 +1,6 @@
 # AI Tutor App Flow
 
-**Legacy note:** `blocks` → `chunks`. API still uses `block_id`. See `doc/SCHEMA.md`.
+See [SCHEMA.md](SCHEMA.md) for queue fields and [DATA_API.md](DATA_API.md) for Wails bindings.
 
 Queue-driven progression is deterministic. Manual entry points also supported. Both use SQLite as source of truth.
 
@@ -20,12 +20,10 @@ Dashboard fetches next PENDING task
 → Repeat
 ```
 
-**Multi-Notebook Priority:** Notebooks have `priority INTEGER DEFAULT 5` (1-10). Higher = more frequent. This is a deterministic bias, not adaptive scheduling.
+**Queue ordering** is defined by `queueTaskOrderBy` in `internal/db/study_queue_queries.go`. Higher tiers are selected first.
 
-**Queue Ordering:**
-
-| Order | Task Type |
-|-------|-----------|
+| Tier | Task type |
+|------|-----------|
 | 7 | `FLASHCARD_GENERATE` |
 | 6 | `SOCRATIC_REMEDIAL` |
 | 5 | `FLASHCARD_REVIEW` |
@@ -35,14 +33,16 @@ Dashboard fetches next PENDING task
 | 1 | `READING` |
 | 0 | `EXAMINER` |
 
-Then apply notebook priority bias within each tier.
+Within a tier, notebook priority and task priority sort descending. Ties sort by the notebook's latest completion time ascending, then task creation time and ID ascending. Pending tasks are filtered for the active profile where applicable. The pending-task query applies this order directly. It keeps no five-review counter.
+
+**Reading-topic selection.** `QueryNextReadingTopic` sorts eligible notebooks by numeric priority first at every priority level. A lower-priority notebook can remain behind higher-priority eligible notebooks. Within an equal-priority group it uses the two most recent completed reading tasks globally. A notebook with one session in the current block gets an earlier effective last-read time for its second session. Once two consecutive sessions are completed, least-recently-read ordering applies again. This topic-selection query is separate from the pending-task sort above.
 
 **How:**
 1. Dashboard queries `study_queue` for next PENDING task
 2. User clicks → status ACTIVE, `activated_at` set
 3. Router opens module with context
-4. Module renders content from `task_type` + `block_id`
-5. User completes → `CompleteTask(taskID, result)`
+4. Module renders content from task type, notebook/topic and page bounds.
+5. User completes the task through its Wails binding ([DATA_API.md](DATA_API.md))
 6. Backend marks status, inserts follow-ups
 7. Dashboard refreshes
 
@@ -62,10 +62,10 @@ Crash recovery: ACTIVE tasks > 30 min revert to PENDING on startup.
 ### Standard & Deep PDF Ingestion
 Document upload → Chapter selection → Sliding window / Markdown chunking → READING tasks inserted
 
-1. **PDF Upload:** Standard (pdfcpu) or Deep Structured (`fast_pdf` / PyMuPDF4LLM into Markdown).
+1. **PDF Upload:** Standard text extraction (`ledongthuc/pdf`) or Deep Structured Markdown extraction (`deep_pdf` / PyMuPDF4LLM). The pdfcpu helper reads bookmark metadata.
 2. **Chapter Selection:** User reviews/prunes chapters (or uses AI chapter cleanup with bookmark fallback).
-3. **Chunking:** 2500-word reading sessions, 500-word embedding chunks, deterministic headings & table preservation.
-4. **Queue Seeding:** `READING` tasks inserted into `study_queue` (one per session chunk).
+3. **Chunking:** Ingestion targets roughly 500 words per retrieval chunk. The reading-session target is configurable and defaults to 3,000 words. Structured Markdown chunking preserves headings and tables.
+4. **Queue Seeding:** Ingestion can seed the first `READING` task for a notebook. Progression creates subsequent sessions from the stored topic cursor one at a time. The Reader can seed the next continuous session while the previous quiz is pending.
 
 ### YouTube Video Ingestion
 YouTube URL/ID input → `yt-dlp` extraction → Chapter mapping → Embedded video reader & transcripts
@@ -90,9 +90,9 @@ Reading completion → Backend generates QUIZ task
 5. Backend inserts + activates QUIZ task
 6. Dashboard surfaces quiz as next task
 
-**Quiz Generation States:** `GENERATING` → `READY` or `FAILED`
+**Quiz generation:** `CompleteReading` generates and validates quiz questions before completing reading and inserting the pending quiz. A generation failure returns an error to the Reader.
 
-Reader does not route to Quiz. Only generated follow-up quiz tasks transition through queue.
+The effective `quiz_synthesis_mode` selects quiz or written examiner recall. Reader completion creates the assessment follow-up through the queue.
 
 ---
 
@@ -109,13 +109,13 @@ QUIZ → COMPLETED
 
 Depends on `default_remedial_strategy`:
 
-**Classic (default):**
+**Classic:**
 ```
 QUIZ → COMPLETED → Insert REREAD task (if under max attempts)
 → Generate AI feedback → Dashboard shows REREAD
 ```
 
-**Fast (direct rescue):**
+**Fast (default, direct rescue):**
 ```
 QUIZ → COMPLETED → Skip REREAD, insert SOCRATIC_REMEDIAL directly
 → Delete FSRS flashcards → Dashboard shows Concept Rescue
@@ -152,9 +152,9 @@ Key behaviors: SOCRATIC_REMEDIAL blocks queue, single rescue cycle only, no flas
 
 ---
 
-## 4b. FLASHCARD_GENERATE (Cloud Sync Recovery)
+## 4b. Flashcard Generation Retry
 
-On sync failure after retries → `FLASHCARD_GENERATE` task inserted (priority tier 7). Resolved when sync succeeds. Prevents data loss.
+A failed local generation can create a `FLASHCARD_GENERATE` task. `RetryFlashcardGeneration` retries card generation for the saved notebook, topic, and page range. Completing generation resolves the pending task.
 
 ---
 
@@ -162,11 +162,11 @@ On sync failure after retries → `FLASHCARD_GENERATE` task inserted (priority t
 
 **FSRS = scheduling algorithm only** for long-term retention. Quizzes do NOT update FSRS state.
 
-**One `FLASHCARD_REVIEW` task = one review session per block** (not per flashcard). Prevents queue explosion.
+A `FLASHCARD_REVIEW` task groups due cards into a review session. Newly generated cards start in Review state and become due after 24 hours.
 
 1. Reviews become due (per FSRS) → `FLASHCARD_REVIEW` task inserted
 2. Dashboard fetches review task
-3. User reviews all due cards in block
+3. User rates the cards in the review session
 4. FSRS calculates next interval
 5. New task scheduled for future due date
 
@@ -174,12 +174,12 @@ On sync failure after retries → `FLASHCARD_GENERATE` task inserted (priority t
 
 ## 6. Milestone Exam
 
-Aggregate exam from past quiz attempts for a chapter. Triggered at chapter completion:
-- **Chapter Completion Trigger**: When a learner completes the final quiz of a chapter (`task.EndPage >= topic.EndPage`) and there are $\ge 3$ passed quizzes for that chapter.
+Aggregate exam from past quiz attempts for a topic. Triggered at chapter completion:
+The backend checks that no pending or active READING or QUIZ tasks remain for the topic. The examiner-only mode skips milestone creation.
 
 **Flow:**
-1. After quiz completion and flashcard generation, backend checks if the quiz completed the chapter (`task.EndPage >= topic.EndPage`).
-2. If unexamined passed quizzes for the chapter $\ge 3$ → `MILESTONE_EXAM` task inserted with compact correctness flags. If $< 3$, no milestone exam is generated and the learner progresses to the next chapter.
+1. After assessment completion, the backend checks for remaining topic study tasks.
+2. If unexamined passed quizzes for the topic $\ge 3$ → `MILESTONE_EXAM` task inserted with compact correctness flags. If $< 3$, no milestone exam is generated and the learner progresses to the next chapter.
 3. Milestone exam reuses questions from unexamined quiz attempts (no new LLM generation).
 4. User completes the aggregate exam → score evaluated and telemetry (`milestone_exam_complete`) tracked.
 5. Pass → rewards awarded and queue progression continues.
@@ -196,6 +196,8 @@ Aggregate exam from past quiz attempts for a chapter. Triggered at chapter compl
 ## 6a. Examiner Mode
 
 Written free-recall assessment (`frontend/src/pages/WrittenAssessment.vue`) supporting both **End-of-Reading Recall** (`quiz_synthesis_mode = examiner_only`) and **on-demand** practice (lowest queue priority, tier 0, when manually queued).
+
+- The global mode is `quiz_only` or `examiner_only`; a notebook can override it.
 
 - **Question Mode toggle:** `AI Custom` (LLM-generated from page range) or `Simple` (instant non-AI recall prompt), persisted locally in `examiner_prompt_mode`.
 - **Scoring:** Initial score (`1–10`) is scaled to percent (`score × 10`), returning concise feedback (`What was done well`, `What you missed`, and collapsible `Expected Answer`). Pass/fail and rewards always use this score (no separate follow-up probe; **Concept Rescue** / **Reread** handles remediation).

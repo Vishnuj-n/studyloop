@@ -1,35 +1,11 @@
 # Platform Support
 
-## Windows-First (MVP)
+Windows is the primary desktop target. macOS and Linux dependency setup scripts are also present. Platform-specific runtime libraries and build prerequisites must be checked on each target.
 
-**Primary:** Windows 10/11 (x64). Single platform during MVP to avoid cross-platform native library complexity. See [doc/SPRINT.md](./doc/SPRINT.md) for current platform scope.
+## Setup
 
-### Windows Dependencies
+See [Developer Onboarding](DEVELOPER_ONBOARDING.md) for Windows PowerShell and macOS/Linux shell setup. Run the corresponding script under `scripts/` to sync dependencies.
 
-| Component | File | Purpose |
-|-----------|------|---------|
-| ONNX Runtime | `onnxruntime.dll` | Local embedding inference ([doc/ARCHITECTURE.md §6.1](./doc/ARCHITECTURE.md)) |
-| Vector Storage | `vec0.dll` | SQLite vector search ([doc/ARCHITECTURE.md §6.2](./doc/ARCHITECTURE.md)) |
-| Build Scripts | `sync-deps.sh`, `windows-sync-deps.ps1` | Dependency management |
+Windows uses DLLs for ONNX Runtime and sqlite-vec. The Windows extension implementation also has a no-CGO build path. Other platforms use their corresponding native libraries and toolchains.
 
-### Build Requirements
-
-- Go 1.26 + CGO enabled (MSYS2/MinGW)
-- MSVC or MinGW toolchain
-- PowerShell for dependency scripts
-- Full setup guide: [doc/DEVELOPER_ONBOARDING.md](./doc/DEVELOPER_ONBOARDING.md)
-
----
-
-## Future Platforms
-
-**macOS:** Replace `.dll` with `.dylib`, update app-data paths, add build constraints.
-**Linux:** Replace `.dll` with `.so`, validate CGO across distros, handle Linux paths.
-
----
-
-## Rationale
-
-Single-platform MVP enables: deterministic testing, simpler asset management, faster iteration.
-
-Use Go build constraints (`//go:build windows`) for platform code. No half-finished `runtime.GOOS` switches — either implemented or documented as future work.
+Platform-specific code should use Go build constraints where appropriate.

@@ -6,57 +6,14 @@ Welcome! This guide is designed to help a developer take over, configure, debug,
 
 ## 1. System Architecture Overview
 
-The Cloud Architecture connects student desktop client instances with teacher monitoring web applications.
-
-```
-+------------------------+             +--------------------------+
-|  Student Desktop App   |             |   Teacher Cloud Portal   |
-| (Wails / Go + SQLite)  |             |      (Vue 3 + Vite)      |
-+-----------+------------+             +------------+-------------+
-            |                                       |
-            | 1. Delta Sync (POST)                  | 2. Direct REST / RPC
-            v                                       v
-+-----------------------------------------------------------------+
-|                      Supabase (PostgreSQL)                      |
-|   - Tables: user_accounts, student_notebooks, student_review_logs|
-|   - RPCs: login_user, signup_user, handle_cloud_sync, dashboard |
-|   - Storage: 'assignments' PDF bucket                           |
-+-----------------------------------------------------------------+
-                                ^
-                                | 3. Optional Go Cloud Proxy Server
-                                |    (cmd/cloud-server)
-```
-
----
+The Wails desktop client syncs classroom progress through the configured endpoint. The Vue teacher dashboard calls the Go cloud server for authentication and uses its classroom session token for protected requests. The dashboard also accesses Supabase REST and the assignment storage bucket with a public key and classroom session. [API contracts](DATA_API.md)
 
 ## 2. Setting Up Backend Access
 
-You have two ways to give another developer access to the Supabase backend:
+For an existing Supabase project, grant each maintainer the project role their work requires. For an isolated development project, apply the schema and storage SQL in [cloud-dashboard/supabase](../cloud-dashboard/supabase) in filename order for the numbered scripts.
 
----
-
-### Option A: Invite Developer Directly to Existing Supabase Project (Recommended)
-If you want your friend to work on your **existing database** with all current data, user accounts, and storage buckets:
-
-1. Open your project on [supabase.com](https://supabase.com).
-2. Go to **Organization Settings** -> **Members** (or **Project Settings** -> **Team**).
-3. Click **Invite Member**, enter your friend's email address, and select a role (e.g., `Developer` or `Admin`).
-4. Once they accept the invitation email, they will have full access to the project SQL editor, tables, and settings.
-5. Provide them with the project's **Supabase URL** and **Anon / Service Role Key** (found in `Project Settings` -> `API`) so they can configure their local `.env` files.
-
----
-
-### Option B: Provision a Fresh Supabase Instance
-If the developer prefers to set up an isolated development database from scratch:
-
-1. Create a new project at [supabase.com](https://supabase.com).
-2. Go to the **SQL Editor** in the new Supabase project dashboard.
-3. Open [`cloud-dashboard/supabase/setup_all.sql`](../cloud-dashboard/supabase/setup_all.sql).
-4. Copy and paste the entire script into the SQL Editor and click **Run**.
-5. Save your **Project URL** and **Anon Key** from `Project Settings -> API`.
-
-
----
+- Dashboard and desktop configuration use the Supabase project URL and public anon or publishable key. The key is visible to clients and database access is governed by row-level security.
+- Set `SUPABASE_SERVICE_ROLE_KEY` in the private environment of `cmd/cloud-server`. It bypasses row-level security. Only trusted operators deploying or running that server need this key. Keep it out of dashboard `VITE_*` settings, desktop builds, and source control. [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
 
 ## 3. Environment Variables Configuration
 
@@ -71,6 +28,7 @@ Update `cloud-dashboard/.env`:
 VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
 VITE_SUPABASE_ANON_KEY=<your-anon-key>
 VITE_CLASSROOM_CODE=BIO101
+VITE_API_URL=http://localhost:8080
 ```
 
 ### Go Cloud Server (`cmd/cloud-server/.env`)
@@ -124,7 +82,7 @@ Here is the current status and roadmap of tasks for fixing and upgrading the Clo
 
 ### 3. Student Socratic Red Alert Filter
 - **Goal:** Highlighting students who are stuck in consecutive quiz failure loops (`external_help_required = true`).
-- **Check:** Verify that `student_notebooks` rows update `external_help_required = true` during `handle_cloud_sync` RPC calls.
+- **Check:** Verify that `student_notebooks` rows update `external_help_required = true` after the classroom sync endpoint processes the notebook update.
 
 ---
 
@@ -133,7 +91,7 @@ Here is the current status and roadmap of tasks for fixing and upgrading the Clo
 When bundling the Desktop client for distribution:
 ```bash
 # Pass environment variables for production sync endpoints:
-$env:CLOUD_SYNC_URL = "https://<your-project-ref>.supabase.co/rest/v1/rpc/handle_cloud_sync"
+$env:CLOUD_SYNC_URL = "https://<your-cloud-server>/api/sync"
 $env:SUPABASE_ANON_KEY = "<your-anon-key>"
 
 python scripts/build.py

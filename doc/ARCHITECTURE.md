@@ -142,29 +142,7 @@ Relational structure with JSON extensions, centered on **persistent queue**.
 
 ### Core Tables
 
-**Legacy term note:** Older docs used `blocks` / `block_vectors`. Live schema uses `chunks` + embedding store; see `doc/SCHEMA.md` for exact mappings.
-
-**study_queue (NEW - The Central Queue)**
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | TEXT PK | Unique task identifier |
-| `task_type` | TEXT | `READING`, `QUIZ`, `REREAD`, `FLASHCARD_REVIEW`, `MILESTONE_EXAM`, `EXAMINER`, `SOCRATIC_REMEDIAL`, `FLASHCARD_GENERATE` |
-| `block_id` | TEXT | Reference to content block (chunk, quiz_set, etc.) |
-| `related_id` | TEXT | Optional related topic identifier |
-| `status` | TEXT | `PENDING`, `ACTIVE`, `COMPLETED` |
-| `priority` | INTEGER | Task priority: lower = higher priority (ASC). Note: notebook priority uses opposite convention (higher = more frequent, DESC). |
-| `created_at` | INTEGER | Unix timestamp |
-| `completed_at` | INTEGER | Unix timestamp (NULL if pending) |
-
-**Supporting Tables**
-
-- `topics` - id, title, status, start_page, end_page, current_page_cursor, created_at, updated_at
-- `chunks` - id, topic_id, chunk_text, page_num, token_count, importance_score, weakness_score, embedding_ref, created_at
-- `written_questions` - id, topic_id, prompt, source_chunk_id, source_heading, source_page_start, source_page_end
-- `written_user_answers` - id, written_question_id, user_answer, score, feedback
-- `fsrs_cards` - id, topic_id, source_chunk_id, prompt, answer, state_json, due_at, suspended
-- `manual_flashcards` - id, notebook_id, prompt, answer
-- `external_help_required` (on `topics` table) - boolean flag for topics needing external review after failed Socratic rescue
+See [SCHEMA.md](SCHEMA.md) for the queue and supporting tables. Queue tasks carry notebook and topic identifiers, page bounds where applicable, and task-specific JSON in `payload_json`.
 
 ### What Queue Replaces
 
@@ -182,7 +160,7 @@ Relational structure with JSON extensions, centered on **persistent queue**.
 
 ### Ingestion Engines
 
-1. **Standard PDF Ingestion**: `pdfcpu` extracts text from standard PDFs with bookmark-aware or deterministic chapter boundaries.
+1. **Standard PDF Ingestion**: `ledongthuc/pdf` extracts text from standard PDFs with bookmark-aware or deterministic chapter boundaries.
 2. **Deep Structured PDF Ingestion (`deep_pdf` / PyMuPDF4LLM)**: Pro-tiered extension parser converts complex PDFs into structured Markdown. Preserves tables (`|---|`) and code fences (` ``` `), running heading-aligned markdown chunking (`SplitMarkdownIntoChunks`).
 3. **YouTube Video Lecture Ingestion (`youtube` / `yt-dlp`)**: Free-tiered extension extracts video metadata, timestamped chapters, and subtitles/transcripts, mapping chapters 1:1 into canonical `ExtractedDocument` sections with time markers `(MM:SS - MM:SS)`. Enables embedded playback with timestamp navigation and offline video playback.
 4. **Anki Deck Package Ingestion (`anki_importer`)**: Free-tiered extension unpacks `.apkg` and `.colpkg` archives (including modern zstd `.anki21b` SQLite collections), normalizes cloze deletions `{{c1::...}}` and HTML markup into prompt/answer pairs, and seeds immediate FSRS review flashcards (`fsrs_cards`). Supports standalone flashcard notebooks (`page_count: 0`) and existing notebook attachment.
@@ -201,13 +179,13 @@ Intentionally removed:
 
 **Sliding Window Parameters:**
 - **Embedding Chunk size**: 500 words (bounds: 350–650 words)
-- **Reading Session Window**: 2,500–3,000 words
+- **Reading Session Window**: configurable, default 3,000 words
 - **Overlap**: Sentence / paragraph boundary aware (no arbitrary mid-sentence cuts)
 - **Code & Markdown**: Tables and code blocks kept intact via markdown chunking
 
 Deterministic chunking pipeline:
 1. Ingest PDF / Markdown / YouTube Transcripts
-2. Split into ~500-word semantic chunks (preserving headings, tables, code, or chapter time bounds)
+2. Split into ~500-word deterministic chunks (preserving headings, tables, code, or chapter time bounds)
 3. Sliding Window / Heading Chunking → Deterministic boundaries (no AI)
 4. **Insert READING tasks** → Sized for study sessions into `study_queue`
 
@@ -237,7 +215,7 @@ Formats raw topic IDs like `nb-uuid-ch-01-chapter-1` into clean user-facing titl
 RAG pipeline remains topic-scoped:
 1. Validate active topic context
 2. Embed user query
-3. Retrieve top-k chunks within `block_id` scope
+3. Retrieve top-k chunks within the selected notebook, topic, or page scope
 4. Build prompt with retrieved context
 5. Execute one LLM request
 
@@ -315,121 +293,9 @@ SQLite extensions are connection-scoped. Multiple DB connections → only first 
 - Call `db.Close()` in test cleanup handlers to release connection before temp directory removal (prevents Windows file lock errors).
 - On shutdown, connection automatically closed by DB driver.
 
-## 7. Scheduling: Queue-Driven (Simplified)
+## 7. Study Queue
 
-### What
-
-**FSRS = scheduling algorithm ONLY** — not orchestrator, session manager, or hidden engine.
-
-### Multi-Notebook Priority System
-
-Officially supports multiple notebooks with deterministic biasing:
-
-- Notebooks have `priority INTEGER DEFAULT 5` (1-10 scale)
-- Higher priority notebooks surface more frequently
-- Lower priority notebooks still eventually appear
-- Notebook priority = **bias**, NOT absolute control
-
-### Queue Ordering Rules
-
-**Ordering: deterministic → priority-biased → anti-starvation balanced**
-
-**NOT:** adaptive scheduling, autonomous pacing, or AI-driven prioritization.
-
-Explicit priority hierarchy with notebook biasing:
-
-| Order | Task Type | Rationale |
-|-------|-----------|-----------|
-| 7 | `FLASHCARD_GENERATE` (cloud sync) | Sync pending flashcard data |
-| 6 | `SOCRATIC_REMEDIAL` (concept rescue) | Blocks queue after 2nd quiz failure; requires intervention |
-| 5 | `FLASHCARD_REVIEW` (due reviews) | Spaced repetition is time-sensitive (Retention Layer) |
-| 4 | `REREAD` (remediation) | Timely follow-up on failed material (Reading Layer) |
-| 3 | `QUIZ` | Assessment after reading (Reading Layer) |
-| 2 | `MILESTONE_EXAM` | Cumulative mastery exam every 10 quizzes (Reading Layer) |
-| 1 | `READING` | New material after obligations (Reading Layer) |
-| 0 | `EXAMINER` | Optional advanced assessment (Retention Layer) |
-
-**Deterministic Query-Time Rules:**
-- Same `study_queue` state → same task order always
-- No runtime adaptation based on user behavior
-- No AI-driven dynamic reprioritization
-- Notebook priority = static bias coefficient, not adaptive weighting
-
-**Ordering Query & 2-Session Blocked Interleaving (LRR):**
-- Reading topic selection uses 2-Session Blocked LRR Streak Rotation: active notebooks derive their active 2-session block from the last two completed READING sessions globally, retaining the active notebook until 2 consecutive sessions are completed before rotating to the least-recently-read notebook of equal priority.
-- Notebook priority = static bias coefficient (Priority `6+` overrides default rotation).
-
-```sql
-WITH global_recent AS (
-    SELECT notebook_id, completed_at,
-           ROW_NUMBER() OVER (ORDER BY completed_at DESC) as grnum
-    FROM study_queue
-    WHERE task_type = 'READING' AND status = 'COMPLETED'
-),
-current_block AS (
-    SELECT g1.notebook_id
-    FROM global_recent g1
-    WHERE g1.grnum = 1
-      AND (
-          (SELECT COUNT(*) FROM global_recent WHERE grnum <= 2) < 2
-          OR (SELECT notebook_id FROM global_recent WHERE grnum = 2) != g1.notebook_id
-      )
-),
-book_streak AS (
-    SELECT n.id as notebook_id,
-           CASE 
-               WHEN cb.notebook_id IS NOT NULL THEN '1970-01-01 00:00:00'
-               ELSE COALESCE(MAX(sq.completed_at), '1970-01-01 00:00:00')
-           END as effective_last_read
-    FROM notebooks n
-    LEFT JOIN current_block cb ON cb.notebook_id = n.id
-    LEFT JOIN study_queue sq ON sq.notebook_id = n.id AND sq.task_type = 'READING' AND sq.status = 'COMPLETED'
-    GROUP BY n.id
-)
-SELECT t.id, t.title, COALESCE(t.start_page, 0), COALESCE(t.end_page, 0), COALESCE(t.current_page_cursor, 0), n.id
-FROM topics t
-LEFT JOIN notebook_topics nt ON nt.topic_id = t.id
-LEFT JOIN notebooks n ON (n.id = nt.notebook_id OR n.topic_id = t.id)
-LEFT JOIN book_streak bs ON bs.notebook_id = n.id
-WHERE t.status IN ('unseen', 'reading')
-ORDER BY COALESCE(n.priority, 5) DESC, COALESCE(bs.effective_last_read, '1970-01-01 00:00:00') ASC, t.start_page ASC, t.created_at ASC
-LIMIT 1;
-```
-
-### How Retention Layer (FSRS) Integrates with Queue
-
-**Important**: FSRS for long-term retention (Flashcards, Examiner). Quizzes = short-term comprehension, do NOT update FSRS state.
-
-1. Cards become **due** (per FSRS calculation):
-   - Insert `FLASHCARD_REVIEW` task into `study_queue` (one task per block)
-   - Set `priority` based on overdue duration
-
-2. Dashboard queries `study_queue` with ordering rules above
-
-3. User completes flashcard session → FSRS calculates next interval
-
-4. New `FLASHCARD_REVIEW` task scheduled for future due date
-
-### FSRS Calibration (Simplified)
-
-**New flashcards start in clean Review state** with day-based offsets based on quiz performance:
-
-- **Ace (100% quiz score):** 3-day offset before first review
-- **Pass (<100% quiz score):** 1-day offset before first review
-- **Default (no quiz attempt):** Tomorrow offset (1 day)
-
-**Implementation:**
-- All new FSRS cards start with `StateCode: 2` (Review state) to bypass FSRS intraday learning phase
-- Initial `due_at` calculated based on latest quiz attempt score for topic
-- Clean state ensures predictable initial review intervals without simulation overhead
-
-**Changes Made (2026-06-28):**
-- Removed `scheduler.NextFSRSState` review simulation from `internal/study/flashcard.go`
-- Initialized all flashcards with `StateCode: 2` (Review state) to bypass FSRS intraday learning phase
-- Set initial `due_at` based on quiz score:
-  - **Ace (100%):** 3 days offset
-  - **Pass (<100%):** 1 day offset
-- Updated `TestFSRSCalibrationEasyAndDoubleGood` in `quiz_flashcard_test.go` to assert clean Review state (Reps = 0, StateCode = 2) + day-based offsets
+[APP_FLOW.md](APP_FLOW.md) owns task ordering, review balancing, and reading selection. [SCHEMA.md](SCHEMA.md) defines persisted queue fields.
 
 ### Dashboard Streak Calendar (2026-06-28)
 
@@ -498,7 +364,7 @@ LIMIT 1;
 
 **Classroom Integration:**
 - `classroom_code` field in sync payload for teacher-student association
-- Clerk authentication support for cloud dashboard access
+- [DATA_API.md](DATA_API.md) describes classroom sessions and desktop Clerk authentication.
 
 ### Task Lifecycle Semantics
 
@@ -516,81 +382,9 @@ ACTIVE → FAILED (on quiz generation error)
 - Ensures restart-safe queue recovery
 - `activated_at` timestamp tracks activation time
 
-### Dashboard Starvation Protection
+### Study Transitions
 
-Prevents review monopolization (e.g., 500 flashcards blocking reading):
-
-**Deterministic Balancing Rule (Query-Time Only):**
-After 5 review tasks (`FLASHCARD_REVIEW` or `REREAD`), surface 1 `READING` task.
-
-- Implemented as SQL query logic, not background process
-- No autonomous queue rebalancing
-- No hidden scheduling daemon
-- Explicit, inspectable, reproducible behavior
-
-**Anti-Drift Safeguard:** Balancing rules = static SQL ordering constraints, not adaptive runtime systems. No behavioral learning, no dynamic pacing, no runtime adaptation.
-
-### Reread Loop Protection
-
-Maximum reread attempts: **1** (default)
-
-- `reread_attempt` counter tracked per topic (topic_id PK in `reread_attempts`)
-- After max reached: SOCRATIC_REMEDIAL rescue task inserted (see Socratic Rescue Pipeline below)
-- No infinite reread loops
-- Continue queue progression via intervention flow
-
-### Quiz Generation States
-
-Explicit generation lifecycle for QUIZ tasks:
-
-| State | Meaning |
-|-------|---------|
-| `GENERATING` | LLM call in progress |
-| `READY` | Quiz ready for user |
-| `FAILED` | Generation error |
-
-**Flow:**
-1. User signals reading complete (trust-based)
-2. Reading completion closes reading task only; does not determine mastery or remediation quality
-3. QUIZ task inserted with `GENERATING` state
-4. LLM called synchronously
-5. On success: `generation_status = READY`
-6. On failure: `generation_status = FAILED` (dashboard surfaces explicitly)
-
-**MVP Simplification Note:**
-Generation status colocated on QUIZ task row. Intentionally mixes:
-- Task lifecycle (`PENDING` → `ACTIVE` → `COMPLETED`)
-- Generation lifecycle (`GENERATING` → `READY`/`FAILED`)
-
-Acceptable for MVP. Future refactoring may separate generation state to `quiz_sets` table.
-
-### Flashcard Review Granularity
-
-**One `FLASHCARD_REVIEW` task = one review session for a block/chunk.**
-
-- Do NOT create one queue task per flashcard
-- Single task = "review all due cards in this block"
-- Prevents queue explosion with many cards
-
-### Task Priority Order (Legacy Reference)
-
-**⚠️ OUTDATED.** Actual priority ordering defined by SQL query above (Section 7). Two priority conventions exist:
-- **Task type tiers** (CASE statement): higher number = more important task type
-- **`sq.priority`** (task field): lower number = higher priority (ASC)
-- **`n.priority`** (notebook field): higher number = more frequent (DESC)
-
-Canonical ORDER BY: `task_type_tier DESC, n.priority DESC, last_completed_at ASC, created_at ASC, id ASC`
-
-| Legacy Priority | Task Type | Source |
-|----------|-----------|--------|
-| 7 | FLASHCARD_GENERATE | Cloud sync pending |
-| 6 | SOCRATIC_REMEDIAL | 2nd quiz failure rescue |
-| 5 | FLASHCARD_REVIEW | FSRS due date passed |
-| 4 | REREAD (remediation) | Failed quiz |
-| 3 | QUIZ | Reading completion |
-| 2 | MILESTONE_EXAM | After 10th quiz per notebook |
-| 1 | READING | New material ingestion |
-| 0 | EXAMINER | Mastery threshold met |
+[APP_FLOW.md](APP_FLOW.md) describes review balancing, remediation, and quiz generation. [SCHEMA.md](SCHEMA.md) defines the stored statuses and defaults.
 
 ### Adaptive Token-Budget Reading Windows
 
@@ -614,7 +408,7 @@ Key behaviors:
 
 Constants:
 - WordsPerMinute = 200
-- TargetSessionWords = 2500
+- TargetSessionWords = 3000
 - MinMinutesPerPage = 1.0
 - MinutesPerPage = 2.5 (legacy fallback only)
 
@@ -635,56 +429,9 @@ Determinism:
 - No AI/runtime learning
 - Pure query-driven scheduling
 
-### Examiner Task Policy
+### Written Assessment and Socratic Rescue
 
-EXAMINER tasks:
-- Inserted after mastery thresholds met (e.g., quiz scores > 80%)
-- Assigned elevated queue priority (appear naturally in flow)
-- Remain optional (user can skip)
-- Appear through deterministic queue ordering, NOT hidden orchestration
-
-Prevents starvation: EXAMINER tasks tier 7 in priority hierarchy, ensuring reviews + reading not blocked.
-
-### Socratic Rescue Pipeline (2-Strike)
-
-Student fails quiz twice on same topic → guided rescue flow:
-
-**Strike 1**: REREAD task inserted (standard remediation)
-**Strike 2**: SOCRATIC_REMEDIAL task inserted, QUIZ marked COMPLETED, FSRS cards deleted
-
-**Flow:**
-```plaintext
-[Quiz Fail #1] → REREAD task → Student re-reads → Quiz again
-                                                    ↓
-                                            [Quiz Fail #2]
-                                                    ↓
-                                    SOCRATIC_REMEDIAL task (blocks queue)
-                                                    ↓
-                                    Student completes external Socratic prompt
-                                                    ↓
-                                        Re-quiz (one shot)
-                                       ↙                ↘
-                              [Pass]                    [Fail]
-                               ↓                          ↓
-                        Flashcards generated        EXTERNAL_HELP_REQUIRED
-                        Topic mastered              Queue unblocks
-                                                   Notice shown
-```
-
-**Key behaviors:**
-- SOCRATIC_REMEDIAL sits at priority tier 6 (between FLASHCARD_REVIEW at tier 5 + FLASHCARD_GENERATE at tier 7)
-- Student cannot skip — must complete rescue session
-- Re-quiz pass → flashcards generated, topic mastered
-- Re-quiz fail → `external_help_required` flag set on topic, queue unblocks, notice shown
-- No flashcards generated for failed concepts at any point
-- Single rescue cycle only — no infinite loops
-
-**External prompt mode:** Rescue UI provides pre-engineered Socratic prompt template with source text that student copies to external LLM. No local LLM integration required.
-
-**Database changes:**
-- `topics.external_help_required` boolean column tracks topics needing external review
-- `study_queue.task_type` accepts `SOCRATIC_REMEDIAL`
-- Re-quiz tasks include `"source": "socratic_rescue_requiz"` in payload for identification
+The written assessment supports examiner-only reading synthesis and manual practice. The rescue UI supports the in-app tutor and an external prompt. See [APP_FLOW.md](APP_FLOW.md) for triggers, follow-ups, and queue placement.
 
 ### Unified Queue Transition Router
 All study queue task transitions and completions are strictly routed through `StudyService.TransitionTask` in `internal/study/queue_transition.go` as the single switchboard:
@@ -693,33 +440,15 @@ All study queue task transitions and completions are strictly routed through `St
 | :--- | :--- | :--- | :--- |
 | `COMPLETE_READING` | `READING` / `REREAD` | `QUIZ` (Pending) | Generates quiz questions and transitions task |
 | `SUBMIT_QUIZ` | `QUIZ` | `QuizResult` | Evaluates attempt, schedules reread/rescue/re-quiz/cards |
-| `COMPLETE_FLASHCARDS`| `FLASHCARD_GENERATE` | Terminal | Clears pending flashcard sync generation tasks |
+| `COMPLETE_FLASHCARDS`| `FLASHCARD_GENERATE` | Terminal | Completes local flashcard generation |
 | `COMPLETE_FLASHCARD_REVIEW` | `FLASHCARD_REVIEW` | `COMPLETED` | Verifies zero remaining due cards and completes review session |
 | `COMPLETE_SOCRATIC_RESCUE` | `SOCRATIC_REMEDIAL` | `QUIZ` (Re-quiz) | Completes rescue session & inserts follow-up re-quiz |
 | `COMPLETE_MILESTONE_EXAM` | `MILESTONE_EXAM` | `COMPLETED` | Finalizes active milestone exam |
 | `FAIL_TASK` | Any | `FAILED` | Transactionally marks task status as failed |
 
-### FLASHCARD_GENERATE Task
+### Flashcard Generation and Milestone Exams
 
-Cloud sync operations use dedicated `FLASHCARD_GENERATE` task type:
-
-- Inserted when cloud sync fails (after retry exhaustion)
-- Resolved (COMPLETED) when sync succeeds on next attempt
-- Priority tier 7 (highest, above all other task types)
-- Prevents data loss by ensuring pending sync data not forgotten
-
-### MILESTONE_EXAM Task
-
-Cumulative mastery exam aggregated from recent quiz history:
-
-- Auto-inserted every 10 completed quizzes per notebook (`count % 10 == 0 && count > 0`)
-- Priority tier 2 (between QUIZ at tier 3 and READING at tier 1)
-- Payload format: `{"quizzes": {"<attempt_id>": [1,0,1,0]}, "passing_score": 70, "quiz_count": 10}`
-- Correctness arrays computed at insert time (not query time) for self-contained research queries
-- Deduplicates against existing MILESTONE_EXAM tasks for same notebook
-- Gracefully skips corrupt quiz attempts (nil correctness flags)
-- Reuses questions from past quiz attempts — no LLM generation needed
-- EXAMINER remains separate for written short-answer assessments
+See [APP_FLOW.md](APP_FLOW.md) for local flashcard generation and chapter-end milestone eligibility.
 
 ### Reading Completion (Trust-Based)
 
@@ -749,20 +478,20 @@ Skipped tasks auditable, can resurface if needed. Do NOT silently mark skipped t
 
 ### No Proactive Scheduling
 
-- No background workers scanning for "what's next"
+- Background indexing and ingestion may run independently of explicit queue transitions scanning for "what's next"
 - No autonomous flow engines
 - Queue = **only** source of next actions
 - Deterministic MVP > premature optimization
 
-## 8. LLM Layer: Synchronous Only
+## 8. LLM Layer
 
 ### What
 
-Minimal provider interface for OpenAI-compatible APIs. **All generation synchronous.** Dual-tier LLM system with Fast + Heavy models.
+Minimal provider interface for OpenAI-compatible APIs. **Interactive generation generally waits for the provider response. Embedding indexing, optional prompt compression, and deep PDF extraction can run in the background.** Dual-tier LLM system with Fast + Heavy models.
 
 ### Why
 
-- No background workers
+- Background indexing and ingestion may run independently of explicit queue transitions
 - No async orchestration
 - No hidden goroutines
 - Deterministic MVP > premature optimization
@@ -811,7 +540,7 @@ Minimal provider interface for OpenAI-compatible APIs. **All generation synchron
 - No LangChain
 - No autonomous agents
 - No multi-step orchestration framework
-- No async job queues
+- Background work includes retrieval indexing and deep PDF ingestion
 
 ## 9. Offline Strategy
 
@@ -832,7 +561,7 @@ Users must keep studying even without network access.
 
 **Online required:**
 - Ask AI (RAG + LLM)
-- Quiz generation (synchronous LLM call)
+- Quiz generation (interactive LLM call)
 
 **Failure mode:**
 - Immediate, explicit UI error
@@ -844,7 +573,7 @@ Users must keep studying even without network access.
 - Task state survives app restarts
 - No runtime-only queues that vanish
 
-## 10. Retention Policy
+## 9.1 Retention Policy
 
 ### What
 
@@ -877,7 +606,7 @@ Queue router = **query-and-route layer**, not flow engine or orchestration syste
 Router ONLY:
 1. **Fetch next pending task** from `study_queue` (deterministic ordering rules)
 2. **Mount correct module** based on `task_type`
-3. **Pass context** (`block_id`, `related_id`) to module
+3. **Pass context** (task ID, notebook ID, topic ID, and task-specific payload) to module
 4. **Mark tasks complete** when module signals completion
 5. **Insert follow-up tasks** based on explicit completion rules
 
@@ -925,12 +654,12 @@ User can complete or skip REREAD task. Queue router does NOT force loops.
 
 ### Context
 
-Previous architecture review identified `app.go` + `notebook_endpoints.go` as potentially oversized coordination files.
+Previous architecture review identified `internal/app/app.go` + `notebook_endpoints.go` as potentially oversized coordination files.
 
 ### Current State
 
 After cleanup + modularization:
-- `app.go`: ~600-700 lines (acceptable MVP scale)
+- `internal/app/app.go`: application coordination; entry point is `main.go`
 - `notebook_endpoints.go`: ~600-700 lines (acceptable MVP scale)
 
 ### Decision
@@ -967,15 +696,15 @@ Guided tutor must convert queue tasks into immediate action.
 1. Dashboard queries `study_queue` for next `PENDING` task
 2. Task card displays `task_type` + context
 3. User clicks task → Router navigates to module
-4. Module receives `block_id` + `related_id` from task
+4. Module receives the task ID and relevant notebook, topic, and payload context
 5. Module loads content + renders
 
 Reader completion may immediately surface generated Quiz task as next queue item. Dashboard/queue-router handoff, not direct Reader-to-Quiz module route.
 
 **Example:**
-- Task: `QUIZ` with `block_id: "quiz-set-123"`
+- Task: `QUIZ` with a queue task ID
 - Click → Quiz module mounts
-- Quiz module loads quiz_set by `block_id`
+- Quiz module loads the questions for that queue task
 - User completes → Queue router marks complete → Next task appears
 
 ## 13. Extension System Runtime (uv-powered)

@@ -6,34 +6,27 @@
 
 ## 1. Purpose
 
-RAG powers contextual AI for the current topic only. Answers stay grounded in active material, no cross-topic drift, predictable latency and cost.
-
-Retrieval from active `topic_id` only. Single-turn prompt, one stateless LLM request.
+RAG grounds answers in the learner's material using hybrid vector and keyword search.
 
 ## 2. Scope
 
-Used for contextual explanation in Reader and Flashcards flows. This is a guided tutor, not a chatbot.
-
-**Allowed:** clarification on active topic, explain flashcard, summarize section, answer content questions.
-**Not allowed:** free-form chat, long-lived memory, cross-topic search, autonomous multi-step research.
+Reader AI supports current page, current chapter, and entire notebook scopes. Study tasks supply their own notebook, topic, and page context. The interactive Socratic tutor can pass conversation history to its own endpoint.
 
 ## 3. Retrieval Inputs
 
-Consumes: active `block_id` from task context, user question, topic content from `chunks` table (sliding window chunks), token budget, output constraints.
-
-UI sends `block_id` with request. Backend validates block exists. Retrieval queries sqlite-vec filtered by `block_id` scope.
+`AskReaderAI` accepts the notebook and topic IDs, question, scope, and page context. Search returns matching content chunks.
 
 ## 4. Content Structure
 
 **Sliding Window & Markdown-Aware Chunking:**
 - **RAG Embedding Chunk Target**: ~500 words (bounds: [350, 650] words)
-- **Reading Task Session Window**: ~2,500 – 3,000 words (`TargetSessionWords`)
+- **Reading Task Session Window**: 3,000 words by default (`target_session_words`)
 - **Storage**: `chunks` table linked to topics
-- **Retrieval**: top-k chunks via sqlite-vec within `topic_id` / `block_id` scope
+- **Retrieval**: top-k chunks via sqlite-vec within the selected page, chapter, or notebook scope
 - **Production Model**: Nomic Embed Text v1.5 (INT8 ONNX quantized, 768-d)
 
 ### 4.1 Pro Extension Ingestion (Deep Structured PDF & Markdown)
-- **Engine**: PyMuPDF4LLM (`fast_pdf` extension) converts documents to structured Markdown.
+- **Engine**: PyMuPDF4LLM (`deep_pdf` extension) converts documents to structured Markdown.
 - **Markdown-Aware Chunking**: Uses `SplitMarkdownIntoChunks` (500-word target) to align splits with `#` / `##` headings while preserving tables (`|---|`) and code fences (` ``` `) as unbroken semantic units.
 - **Heading Context**: Chunk text retains heading metadata for higher retrieval precision.
 
@@ -60,7 +53,7 @@ Embeddings stored in sqlite-vec virtual table. Single persistent connection requ
 
 **Storage:** Single SQLite connection with vec0 loaded at `db.Init()`. Embeddings in sqlite-vec; relational rows reference chunk ids.
 
-**Retrieval:** Get `block_id` from task → query sqlite-vec for vector → calculate similarity → return chunk content.
+**Retrieval:** Use the requested notebook, topic, and page context to filter candidates, then return ranked chunk content.
 
 **Constraints:** Connection pool = 1. Embeddings JSON-serialized before SQL binding.
 
@@ -93,7 +86,7 @@ No global knowledge search. No chat memory. No agent planning. No background aut
 
 - `chunks` table: content
 - sqlite-vec virtual table: embeddings (referenced from `chunks` via `embedding_ref`)
-- Current task provides `block_id` for scoped retrieval
+- Task context provides notebook and topic IDs and any applicable page bounds
 - UI shows chunk reference for traceability
 
 ## 12. Local Embedding Pipeline
@@ -119,4 +112,3 @@ Missing = explicit setup error, no synthetic fallback. Full metadata, hashes, an
 ## 14. Build Constraints
 
 CGO required (`CGO_ENABLED=1`). SQLite extension support: `go build -tags sqlite_extension .`
-

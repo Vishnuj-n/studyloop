@@ -1,123 +1,26 @@
 # Data API Contracts
 
-All communication synchronous and explicit.
+Desktop UI calls Go methods through the Wails bridge. Cloud dashboard HTTP APIs and cloud sync are separate interfaces. See [APP_FLOW](APP_FLOW.md) for user flow and [SCHEMA](SCHEMA.md) for persisted fields.
 
 ---
 
-## Queue Router API
+## Desktop study contracts
 
-### GetNextTask
-Returns next pending task.
+The Wails bridge exposes Go methods to the desktop UI. Task records carry an ID, notebook and optional topic IDs, type, status, priority, page bounds and JSON payload. See [SCHEMA](SCHEMA.md) for storage and [APP_FLOW](APP_FLOW.md) for transitions.
 
-**Response:**
-```json
-{
-  "id": "task-uuid",
-  "task_type": "READING",
-  "block_id": "block-uuid",
-  "related_id": "topic-uuid",
-  "status": "PENDING",
-  "priority": 1,
-  "created_at": 1234567890,
-  "context": {
-    "topic_title": "Neural Networks",
-    "word_count": 2500,
-    "progress": 0
-  }
-}
-```
+### Reading and quizzes
 
-**Errors:** `ErrNoPendingTasks` — queue empty.
+- `GetTodayPlan(timezoneOffsetMinutes ...int)` loads the Dashboard plan. `ActivateTask(taskID)` starts a selected task. `GetTask` and `GetTaskContext` load its persisted data.
+- `CompleteReading(taskID, splitPage)` restricts a split session to the completed pages. It generates and validates the quiz payload before the transition completes reading and inserts the pending follow-up. Examiner-only mode builds a written-assessment payload without calling the quiz generator.
+- `SubmitQuizAttemptWithReflection(taskID, answers, reflectionText)` evaluates the attempt and applies remediation when appropriate.
 
-### CompleteTask
-Marks task complete + triggers follow-ups.
+### Flashcards
 
-**Result Types:**
+`GenerateFlashcards(taskID)` creates local cards and can queue a retry. `RetryFlashcardGeneration(taskID)` retries that work. Review sessions use `GetReviewSession`, `RecordCardReview`, and `CompleteReviewSession`. [Flashcard flow](APP_FLOW.md#5-flashcards--fsrs) · [Stored review data](SCHEMA.md)
 
-| Type | Use Case | Data |
-|------|----------|------|
-| `quiz_result` | Quiz completion | `score`, `passed`. No FSRS update. |
-| `read_complete` | Reading completion | `pages_read` (informational) |
-| `flashcard_review` | Flashcard session | `cards_reviewed`, `ratings`. Updates FSRS. |
-| `milestone_exam_result` | Milestone exam completion | `score`, `passed`, `answers_json`. Aggregated from last 10 quizzes. |
-| `skip` | User skips task | `reason` (optional) |
+### Ask AI
 
-**Side effects:** Updates status, may insert follow-ups, skipped tasks preserve audit trail.
-
-### SkipTask
-Marks task as skipped (auditable). No follow-ups inserted.
-
-### GetTaskContext
-Returns full context: task, block content, topic info.
-
----
-
-## Reader Module API
-
-### CompleteReading
-Completes an active reading task, generates a scoped quiz from read chunks, awards rewards, and seeds the next pending reading session.
-- **Parameters:** `taskID` (string), optional `splitPage` (int).
-- **Split Session ("Complete Here"):** When `splitPage` is provided ($start\_page \le splitPage < end\_page$), truncates session boundary to $splitPage$, updates SQLite queue record, restricts quiz chunk scope to $[start\_page \dots splitPage]$, and seeds remainder ($splitPage+1 \dots$) for the subsequent session.
-
-### RevertReadingTaskSession
-Reverts a completed reading session back to active status in developer mode.
-- **Parameters:** `taskID` (string).
-- **Behavior:** Atomically resets `study_queue` status to `ACTIVE` (`completed_at = NULL`), restores `topics.current_page_cursor` to session `start_page`, and cleans up downstream generated quizzes, attempts, and follow-up reading tasks.
-
-### GetBlockContent
-
-Returns content for a reading block: id, content, word_count, start_page, end_page, order_index, topic_id.
-
-### MarkBlockRead
-Records reading progress (block_id, progress percentage).
-
----
-
-## Quiz Module API
-
-### GetQuizSet
-Returns quiz questions for a block: questions array, threshold.
-
-### SubmitQuiz
-Submits answers, returns score/passed/feedback. Backend evaluates for follow-up behavior.
-
----
-
-## Flashcard Module API
-
-### GetDueCards
-Returns cards due for review (id, prompt, answer, due_at).
-
-### RateCard
-Records rating (1=Again, 2=Hard, 3=Good, 4=Easy). Updates FSRS state.
-
-### GenerateFlashcardsForQuizTask
-Generates FSRS flashcards after passed quiz. Clean Review state (StateCode: 2), day-based `due_at` offsets:
-- Ace (100%): 3-day offset
-- Pass (<100%): 1-day offset
-- Default: tomorrow
-
----
-
-## FSRS Service API
-
-### CalculateNextReview
-Pure function: FSRSState + rating → next interval + new state.
-
-### GetDueCards
-Returns all due cards for a topic.
-
----
-
-## RAG / Ask AI API
-
-### AskQuestion
-Topic-scoped retrieval. Input: topic_id + question. Output: answer, context_blocks, confidence.
-
----
-
-## SuspendFlashcard
-Suspends a card (removed from future reviews). Returns remaining pending card count.
+`AskReaderAI` takes notebook and topic IDs, the question, scope, and page context. The separate `AskSocratic` binding accepts conversation history. [Retrieval scopes](RAG.md)
 
 ---
 
@@ -127,13 +30,10 @@ Suspends a card (removed from future reviews). Returns remaining pending card co
 Returns a list of all discovered local extensions.
 
 ### RunExtension
-Executes an extension by ID. Validates `pro` entitlement before execution. Input is passed to the python script STDOUT/STDIN loop. Returns execution output or error.
+Executes an extension by ID. Validates `pro` entitlement before execution. Input is passed to the extension runner. Returns execution output or error.
 
 ### SetupExtension
 Automatically provisions the Python virtual environment via `uv`, installs requirements, and runs readiness self-tests.
-
-### InstallExtensionZip
-Extracts a ZIP archive into the extensions directory and parses the manifest.
 
 ### CheckExtensionReadiness
 Inspects an extension's virtual environment and executes a smoke test to ensure all dependencies are met before allowing the UI toggle.
@@ -148,53 +48,31 @@ Runs `anki_importer` extension to parse Anki package, extracts cards & cloze del
 
 ## Milestone Exam API
 
-### CompleteMilestoneExam
-Completes an active MILESTONE_EXAM task. Validates task type, evaluates answers against correctness arrays in `payload_json`, records attempt, and returns score/passed.
+`GetTaskContext(taskID)` provides the milestone's questions and task payload. The backend reconstructs the questions from stored quiz attempts. The quiz UI evaluates the answers and passes the score to `CompleteMilestoneExam(taskID, score)`, which records completion and returns success and rewards. See [APP_FLOW.md](APP_FLOW.md#6-milestone-exam) for the trigger.
 
-### GetQuestionsForQuizAttempts
-Retrieves all quiz questions from original study_queue payload_json for given quiz attempt IDs. Used by milestone exam to reconstruct questions from past attempts.
+## Socratic Rescue API
 
-**Trigger:** Chapter completion (`task.EndPage >= topic.EndPage`) with $\ge 3$ passed quiz attempts not already included in a milestone exam for that chapter.
-
-**Payload format:** `{"quizzes": {"<attempt_id>": [1,0,1,0]}, "passing_score": 70}` — correctness arrays computed at insert time.
-
----
-
-## GetTopicSectionsContent
-Returns joined text of all sections in a topic (used by SocraticRescue).
-
----
-
-## SocraticRescue API
-
-### CompleteSocraticRescue
-Completes rescue session via `TransitionTask(EventCompleteSocraticRescue)`, inserts fresh QUIZ task with `"source": "socratic_rescue_requiz"`. Queue unblocks.
-
----
+`GetTopicSectionsContent(topicID, notebookID)` provides the source text. `AskSocratic` supports the in-app lane, and the UI can copy a prompt for the external lane. `CompleteRescue(taskID)` completes the rescue and inserts the follow-up quiz.
 
 ## Settings API
 
-### GetRemedialStrategy / SetRemedialStrategy
-Get/set user's quiz failure preference: `CLASSIC` (reread first) or `FAST` (direct rescue).
+`GetUserSettings()` reads the current settings. `UpdateUserSettings(settings)` persists changes. See [SCHEMA.md](SCHEMA.md) for field definitions and defaults.
 
 ---
 
 ## Study Notes API
 
-### GenerateTopicStudyNote / GenerateTopicStudyNoteForRange
+### GenerateStudyNote / GenerateStudyNoteForRange
 Generates structured study note with YAML frontmatter from candidate chunks for a topic or specific reading session page range $[start\_page \dots end\_page]$. Preserves user's `## My Notes` section on regeneration.
 
-### GetTopicStudyNote / GetTopicStudyNotes
+### GetStudyNote / GetStudyNoteForRange / GetTopicStudyNoteSlots
 Retrieves existing topic study notes and all session slot notes stored on disk.
 
-### SaveTopicStudyNote
+### UpdateStudyNote
 Saves/updates a structured markdown note with frontmatter to disk under `dev_data/notes/<Notebook>/<Topic>/pages_<start>_<end>.md`.
 
-### GetPreviousSessionNote
-Retrieves the most recent prior session note for a notebook/topic to display in the pre-reading recap modal.
-
-### SaveNoteAsset
-Persists pasted images or diagrams into `dev_data/notes/<Notebook>/<Topic>/assets/` and returns markdown asset references.
+### CreateStudyNote
+Creates a note for a chapter and page range. Returns an error if that range already has a note or an active generation. Editing an existing range uses UpdateStudyNote.
 
 ---
 
@@ -203,46 +81,31 @@ Persists pasted images or diagrams into `dev_data/notes/<Notebook>/<Topic>/asset
 ### GetGamificationState
 Returns user's cumulative XP, study coins balance, current narrative title, streak freeze status, and pending unopened loot boxes.
 
-### ClaimLootBox / OpenLootBox
+### ClaimLootBox
 Opens a pending mystery loot box (`BRONZE`, `SILVER`, `GOLD`, `MYTHIC`), rolls rewards (XP, coins, freeze), and updates state.
 
-### PurchaseCosmetic / EquipCosmetic
+### UnlockCosmeticItem
 Spends coins in the rewards shop to unlock UI themes, pet skins, or streak freeze shields.
 
 ---
 
 ## Ingestion & Notebook API
 
-### ProcessPDF
-Extracts text, creates chunks using deterministic sliding window. Returns topic_id, title, chunks_created, tasks_inserted.
+### UploadNotebook / ConfirmNotebookSyllabus
+
+`UploadNotebook(fileData, fileName)` saves the file and creates a notebook. `ConfirmNotebookSyllabus(notebookID, chapters)` confirms page boundaries and processes the chapters into study material.
 
 ### UploadYouTubeNotebook
 Ingests YouTube video URL or ID via the `youtube` extension (`yt-dlp`), extracts timestamped chapter transcripts into canonical `ExtractedDocument` sections, persists video metadata JSON, and creates a notebook with syllabus chapters.
 
-### SelectAndUploadDeepStructuredPDF
-Performs deep structured PDF ingestion via the `deep_pdf` (`fast_pdf` / PyMuPDF4LLM) engine. Converts documents to structured Markdown, preserving tables and code blocks, and runs markdown-aware semantic chunking.
-
-### GetYouTubeSegmentTimestamps
-Reads persisted YouTube metadata to extract start and end timestamp boundaries for chapter navigation.
+### UploadStructuredPDF
+Performs deep structured PDF ingestion via the `deep_pdf` (PyMuPDF4LLM) engine. Converts documents to structured Markdown, preserving tables and code blocks, and runs markdown-aware semantic chunking.
 
 ---
 
 ## Type Definitions
 
-### Task Types
-```go
-type TaskType string
-const (
-  TaskTypeReading         TaskType = "READING"
-  TaskTypeQuiz            TaskType = "QUIZ"
-  TaskTypeReread          TaskType = "REREAD"
-  TaskTypeFlashcardReview TaskType = "FLASHCARD_REVIEW"
-  TaskTypeMilestoneExam   TaskType = "MILESTONE_EXAM"
-  TaskTypeExaminer        TaskType = "EXAMINER"
-  TaskTypeSocraticRemedial TaskType = "SOCRATIC_REMEDIAL"
-  TaskTypeFlashcardSync   TaskType = "FLASHCARD_GENERATE"
-)
-```
+See [SCHEMA.md](SCHEMA.md) for queue task types and statuses.
 
 ### Milestone Exam Payload
 ```go
@@ -252,29 +115,6 @@ type MilestoneExamPayload struct {
     QuizCount    int              `json:"quiz_count"`    // number of quizzes aggregated
 }
 ```
-
-### Task Status
-```go
-type TaskStatus string
-const (
-  StatusPending   TaskStatus = "PENDING"
-  StatusActive    TaskStatus = "ACTIVE"
-  StatusCompleted TaskStatus = "COMPLETED"
-  StatusSkipped   TaskStatus = "SKIPPED"
-  StatusFailed    TaskStatus = "FAILED"
-)
-```
-
-| Status | Terminal |
-|--------|----------|
-| `PENDING` | No |
-| `ACTIVE` | No |
-| `COMPLETED` | Yes |
-| `SKIPPED` | Yes (auditable, can resurface) |
-| `FAILED` | Yes (can retry) |
-
-### Generation Status (Quiz Tasks)
-`GENERATING` → `READY` or `FAILED`
 
 ---
 
@@ -325,29 +165,10 @@ Downloads latest release installer binary to temporary directory, emits `update:
 
 ## Error Handling
 
-| Error | Code | Description |
-|-------|------|-------------|
-| ErrNotFound | 404 | Resource not found |
-| ErrNoPendingTasks | 204 | Queue empty |
-| ErrInvalidInput | 400 | Invalid request |
-| ErrLLMUnavailable | 503 | LLM service down |
-| ErrQuizGenerationFailed | 500 | Quiz generation error |
-| ErrMaxRereadsReached | 409 | Max reread attempts exceeded |
+Study bindings that return result maps report failures through an `error` field. Read the binding's result before refreshing state or navigating to a follow-up task. HTTP routes use HTTP status codes.
 
 ---
 
-## Standard Flow
-
-```text
-Dashboard → GetNextTask() → User clicks → Router mounts module
-→ Module calls API (GetBlockContent, GetQuizSet, etc.)
-→ User completes → CompleteTask(taskID, result)
-→ Queue router marks complete + inserts follow-ups
-→ Dashboard refreshes, shows next task
-```
-
-All calls synchronous. No callbacks, event listeners, webhooks, or background polling.
-
 ## Authentication
 
-Local-only app. All APIs run on localhost via Wails bridge. No auth, no CORS, no tokens.
+Local study calls use Wails bindings. Desktop account and entitlement sign-in uses Clerk. Classroom dashboard login issues a separate session token. Its HTTP requests use `x-session-token` where required, and the Go cloud server applies CORS rules configured by `CORS_ALLOWED_ORIGINS`. See [CLOUD_DASHBOARD_HANDOVER.md](CLOUD_DASHBOARD_HANDOVER.md) for Supabase keys and deployment.

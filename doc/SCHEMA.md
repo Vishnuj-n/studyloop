@@ -41,7 +41,7 @@ Central task table.
 | `end_page`     | INTEGER                             | Reading end page                                            |
 | `current_page` | INTEGER                             | Current reading page cursor                                 |
 
-**Note:** `MILESTONE_EXAM` is an aggregate exam task composed from multiple past quiz attempts for a notebook. It does not generate new questions — it reuses questions from completed quiz tasks. `FLASHCARD_GENERATE` is used when cloud sync fails to re-trigger local generation.
+**Note:** `MILESTONE_EXAM` is an aggregate exam task composed from multiple past quiz attempts for a notebook. It does not generate new questions — it reuses questions from completed quiz tasks. `FLASHCARD_GENERATE` tracks local generation retries.
 
 **Foreign keys:** `notebook_id` → `notebooks(id)`, `topic_id` → `topics(id)`.
 
@@ -394,7 +394,7 @@ Singleton table for global preferences.
 | `notes_detail_level` | TEXT NOT NULL DEFAULT 'briefing' | Summary format variant (`briefing`, `exec_summary`, `concept_card`, `cheatsheet`, `feynman`, `detailed`) |
 | `notes_model_tier` | TEXT NOT NULL DEFAULT 'fast' | LLM performance tier used for study notes generation (`fast` or `heavy`) |
 | `show_recap_before_reading` | BOOLEAN DEFAULT 1 | Whether previous session notes recap modal automatically pops up before reading |
-| `quiz_synthesis_mode` | TEXT NOT NULL DEFAULT 'feynman' | Quiz synthesis mode (`feynman` or `none`) |
+| `quiz_synthesis_mode` | TEXT NOT NULL DEFAULT 'quiz_only' | Quiz synthesis mode |
 | `rate_limit_strategy` | TEXT NOT NULL DEFAULT 'STANDARD' | Rate limit fallback strategy (`STANDARD` or `PACED`) |
 | `extension_settings` | TEXT DEFAULT '{}' | JSON string persisting user-configured extension preferences |
 | `session_cache_json` | TEXT DEFAULT '' | HMAC-signed session cache blob for resilient auth restoration across updates |
@@ -607,5 +607,11 @@ These mappings documentation-only: code + live schema already use current table 
 4. Quiz completion rolled up in `quiz_attempts`, with `reread_attempts` tracking repeated remediation. After 1 failed reread, `SOCRATIC_REMEDIAL` rescue task inserted.
 5. Socratic rescue uses `external_help_required` flag on `topics` to prevent infinite rescue cycles.
 6. Long-term retention handled by `fsrs_cards`, `fsrs_review_log`, `manual_flashcards`.
-7. Cloud sync failures insert `FLASHCARD_GENERATE` tasks at highest queue priority.
+7. Local generation retries use `FLASHCARD_GENERATE`. See [APP_FLOW.md](APP_FLOW.md#4b-flashcard-generation-retry).
 8. Session-specific review mappings live in `review_task_cards`, canonical reading position lives in `topics.current_page_cursor`.
+
+## Queue and configuration notes
+
+`study_queue` is the persisted task record. Queue task IDs identify rows in `study_queue`. Content chunks have their own IDs in `chunks`. Task-specific references and generation data live in `payload_json`. See [DATA_API](DATA_API.md) for contracts and [APP_FLOW](APP_FLOW.md) for progression.
+
+The `user_settings` defaults include `default_remedial_strategy = FAST` and `quiz_synthesis_mode = quiz_only`. Settings are persisted in SQLite.

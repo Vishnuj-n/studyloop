@@ -10,11 +10,9 @@ Directory organization and package ownership. For architecture, see `ARCHITECTUR
 
 | File | Responsibility |
 |------|----------------|
-| `main.go` | Wails bootstrap only |
-| `app.go` | Core Wails methods (startup, RAG, reader, topics) |
-| `app_study.go` | Study endpoints (quiz, flashcards, rescue, sync) |
-| `app_settings.go` | Settings and profile endpoints |
-| `notebook_endpoints.go` | Notebook API endpoints |
+| `main.go` | Wails bootstrap |
+
+Wails application methods live in `internal/app/`.
 
 ### Internal Packages
 
@@ -23,6 +21,8 @@ internal/
   app/                # Wails API bridge endpoints and app lifecycle (12 files)
     app.go            # Central application receiver and bridge initialization
     app_study.go      # Study task execution and queue endpoints
+    app_study_reading.go # Reading endpoints
+    app_study_cards.go # Flashcard endpoints
     app_settings.go   # Profile and global settings endpoints
     notebook_endpoints.go # Ingestion and notebook management
 
@@ -46,13 +46,13 @@ internal/
     reader_ai.go      # Reader AI interactions
     socratic.go       # Socratic tutor (in-app + retrieval)
     review_session.go # Review session + suspend
-    sync.go           # Cloud sync + FLASHCARD_GENERATE tasks
+    sync.go           # Classroom sync and analytics transport
     queue_transition.go # Unified task transition switchboard
 
   notebook/           # Upload + ingestion (7 files)
     upload.go         # PDF upload
     ingestion.go      # Document processing pipeline
-    pdfcpu.go         # Standard PDF text extraction
+    pdfcpu.go         # PDF bookmark metadata helper
     syllabus.go       # Chapter boundary detection
     deep_pdf.go       # Fast PyMuPDF4LLM Markdown extraction
     markdown_chunker.go # Heading & table preserving Markdown chunking
@@ -153,29 +153,9 @@ Sidebar: Dashboard, Reader, Notes, Notebooks, Quiz, Flashcards, Examiner, Tutor,
 
 ---
 
-## Queue Contract (V1)
+## Queue Contract
 
-```sql
-SELECT * FROM study_queue sq
-JOIN notebooks n ON sq.notebook_id = n.id
-WHERE sq.status = 'PENDING'
-ORDER BY
-  CASE sq.task_type
-    WHEN 'FLASHCARD_GENERATE' THEN 7
-    WHEN 'SOCRATIC_REMEDIAL' THEN 6
-    WHEN 'FLASHCARD_REVIEW' THEN 5
-    WHEN 'REREAD' THEN 4
-    WHEN 'QUIZ' THEN 3
-    WHEN 'READING' THEN 2
-    WHEN 'EXAMINER' THEN 1
-    ELSE 0
-  END DESC,
-  COALESCE(n.priority, 5) DESC,
-  sq.priority ASC,
-  sq.created_at ASC;
-```
-
-Task shape: `id` (TEXT), `task_type` (READING/QUIZ/REREAD/FLASHCARD_REVIEW/EXAMINER/SOCRATIC_REMEDIAL/FLASHCARD_GENERATE), `block_id`, `related_id`, `status`, `priority`, `created_at`.
+The ordering and lifecycle are documented in [APP_FLOW.md](APP_FLOW.md). The query is in `internal/db/study_queue_queries.go`. Queue fields and relationships are documented in [SCHEMA.md](SCHEMA.md).
 
 ---
 
@@ -185,4 +165,4 @@ Task shape: `id` (TEXT), `task_type` (READING/QUIZ/REREAD/FLASHCARD_REVIEW/EXAMI
 
 **Flow stuck:** Check task status in `study_queue` → check completion errors.
 
-**RAG fails:** Check `chunks` table → check sqlite-vec for embeddings → verify `block_id` in task context.
+**RAG fails:** Check `chunks` table → check sqlite-vec for embeddings → verify notebook, topic and page bounds in task context.

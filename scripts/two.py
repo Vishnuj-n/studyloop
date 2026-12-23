@@ -20,6 +20,8 @@ INCLUDE_EXTENSIONS = {
 IGNORE_FILES = {
     "doc_god.md",
     "CLOUD_SYNC_TESTING.md",
+    "api_dependency_report.md",
+    "false_positives_api_dependencies.md",
 }
 
 # ============================================================

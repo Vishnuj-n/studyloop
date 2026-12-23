@@ -1,21 +1,18 @@
 # API Dependency Analysis: False Positives & Status Reference
 <!-- Reference document to avoid rescanning and false reporting -->
 
-am## 1. Executive Summary
+## 1. Executive Summary
 
-In `doc/api_dependency_report.md`, **Section 3 flagged 66 internal Go functions and methods as "unreachable / dead code"**. 
+Section 3 of `doc/api_dependency_report.md` lists functions the analyzer could not reach from its detected entry points. The count varies with the source and analyzer version. The examples below record previously identified false positives and test seams. Verify each call site before removing code.
 
-**Almost all of them are FALSE POSITIVES.**
-The Go codebase compiles cleanly (`go vet ./internal/...` passed with 0 warnings), all unit tests pass (`go test -short ./internal/...`), and these functions are actively called inside the Go backend.
+### Why Can the Generator Report Unreachable Functions?
 
-### Why Did the Generator Report Them as Unreachable?
-The scanner assumed all `App` methods were located solely in `internal/app/app.go`. Because the Go methods are distributed across multiple files (`notebook_endpoints.go`, `app_study.go`, `app_settings.go`, `app_extension.go`, etc.), any internal helpers invoked from those files were flagged as having no caller.
-
+The analyzer assigns App methods to `internal/app/app.go` for graph construction even when they are defined in other files. It builds edges from word references in files, so its graph is approximate and can both miss calls and overstate reachability. Tests are excluded. An unreachable result alone does not establish that code is dead.
 ---
 
 ## 2. False Positives (Live, Active Go Code)
 
-These functions were falsely marked as unreachable, but are **actively called in production Go code**:
+The following entries record previously identified production uses. Verify current call sites when reviewing a new report:
 
 | Function / Method | Defined In | Actively Called By | Status |
 | :--- | :--- | :--- | :--- |
@@ -120,4 +117,3 @@ This section documents internal Go functions and methods flagged by static reach
 | `BootResult.Close` | `internal/runtime/boot.go:138` | **Lifecycle Teardown Hook** | Gracefully releases runtime resources by cancelling delayed startup backups, closing the ONNX embedder session, and shutting down the database connection pool. Tested in `internal/runtime/boot_test.go`. Standard Go hygiene for graceful teardown and integration test cleanup. |
 | `BootResult.InitializeAI` | `internal/runtime/boot.go:278` | **Dormant / Dynamic RAG Initializer** | Entry point for on-demand RAG initialization: verifies assets, stages DLLs, reloads SQLite with `sqlite-vec`, and brings up the ONNX embedder stack. Built for on-demand or post-bootstrap RAG enablement. |
 | `BootResult.initEmbedderStack` | `internal/runtime/boot.go:351` | **Internal Initializer Helper** | Helper method called directly by `BootResult.InitializeAI` (line 347) to instantiate the ONNX embedder, load prompt tokenizers, and initialize vector table schemas. Flagged solely as a consequence of `InitializeAI`. |
-
