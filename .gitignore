@@ -47,3 +47,4 @@ unvibecode_results/
 *.xml
 repomix/
 third_party/
+scripts/e2e_windows/out
