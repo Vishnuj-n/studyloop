@@ -22,7 +22,7 @@ import (
 	"ai-tutor/internal/runtime"
 	"ai-tutor/internal/utils"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ClerkPublishableKey can be set at compile time via:
@@ -497,9 +497,12 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 			IsPro:   isPro,
 		}
 
-		if a.ctx != nil {
-			wailsruntime.EventsEmit(a.ctx, "clerk_auth_success", result)
-			wailsruntime.WindowUnminimise(a.ctx)
+		if wailsApp := application.Get(); wailsApp != nil {
+			wailsApp.Event.Emit("clerk_auth_success", result)
+			for _, w := range wailsApp.Window.GetAll() {
+				w.UnMinimise()
+				w.Show()
+			}
 			utils.Infof("[AUTH] Emitted clerk_auth_success event to frontend from /api/auth-confirm")
 		}
 
@@ -608,9 +611,12 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 				Email:   email,
 				IsPro:   isPro,
 			}
-			if a.ctx != nil {
-				wailsruntime.EventsEmit(a.ctx, "clerk_auth_success", result)
-				wailsruntime.WindowUnminimise(a.ctx)
+			if wailsApp := application.Get(); wailsApp != nil {
+				wailsApp.Event.Emit("clerk_auth_success", result)
+				for _, w := range wailsApp.Window.GetAll() {
+					w.UnMinimise()
+					w.Show()
+				}
 			}
 		} else {
 			utils.Infof("[AUTH] Awaiting client-side Clerk JS metadata confirmation from browser...")
@@ -1018,8 +1024,8 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 		targetURL = fmt.Sprintf("https://innocent-orca-5605.accounts.dev/sign-in?redirect_url=%s&force_redirect_url=%s&after_sign_in_url=%s&after_sign_up_url=%s", escapedCallback, escapedCallback, escapedCallback, escapedCallback)
 	}
 
-	if a.ctx != nil {
-		wailsruntime.BrowserOpenURL(a.ctx, targetURL)
+	if wailsApp := application.Get(); wailsApp != nil {
+		_ = wailsApp.Browser.OpenURL(targetURL)
 	}
 
 	return map[string]interface{}{

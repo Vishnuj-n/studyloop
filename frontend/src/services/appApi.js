@@ -1,10 +1,11 @@
+import * as App from '../../bindings/ai-tutor/internal/app/app.js'
+
 // Centralized Wails bridge helpers make page-level code easier to debug.
 function appBridge() {
-  const bridge = window?.go?.app?.App || window?.go?.main?.App
-  if (!bridge) {
+  if (!App) {
     throw new Error('Wails backend bridge unavailable')
   }
-  return bridge
+  return App
 }
 
 export function getReaderTopicBundle(topicID, notebookID = '') {
@@ -340,7 +341,7 @@ export function updateProfileWithInheritance(id, name, deadlineStr, inheritedIDs
     args: { id, name, deadlineStr, inheritedIDs: inheritedIDs || [] },
   })
   if (typeof bridge.UpdateProfileWithInheritance !== 'function') {
-    console.error('[appApi] bridge.UpdateProfileWithInheritance is NOT A FUNCTION on window.go.app.App!')
+    console.error('[appApi] bridge.UpdateProfileWithInheritance is NOT A FUNCTION on App bindings!')
     throw new Error('UpdateProfileWithInheritance backend method not found on bridge')
   }
   return bridge.UpdateProfileWithInheritance(id, name, deadlineStr, inheritedIDs || [])

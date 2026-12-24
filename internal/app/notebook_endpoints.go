@@ -20,7 +20,7 @@ import (
 	"ai-tutor/internal/utils"
 
 	"github.com/google/uuid"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const ingestionEventName = "ingestion-progress"
@@ -99,15 +99,14 @@ func (a *App) UploadStructuredPDF() map[string]interface{} {
 		}
 	}
 
-	selectedPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Select PDF for Deep Structured Analysis",
-		Filters: []wailsruntime.FileFilter{
-			{
-				DisplayName: "PDF Files (*.pdf)",
-				Pattern:     "*.pdf",
-			},
-		},
-	})
+	wailsApp := application.Get()
+	if wailsApp == nil {
+		return map[string]interface{}{"error": "application not initialized"}
+	}
+	selectedPath, err := wailsApp.Dialog.OpenFile().
+		SetTitle("Select PDF for Deep Structured Analysis").
+		AddFilter("PDF Files (*.pdf)", "*.pdf").
+		PromptForSingleSelection()
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}
@@ -1127,10 +1126,10 @@ func (a *App) GetNotebookTopicTree() ([]models.NotebookTopicTreeNode, error) {
 }
 
 func emitIngestionProgress(a *App, payload ingestionProgressPayload) {
-	if a == nil || a.ctx == nil {
+	if a == nil {
 		return
 	}
-	wailsruntime.EventsEmit(a.ctx, ingestionEventName, payload)
+	a.emitEvent(ingestionEventName, payload)
 }
 
 // UpdateNotebookTitle updates notebook metadata for user edits before re-ingestion.

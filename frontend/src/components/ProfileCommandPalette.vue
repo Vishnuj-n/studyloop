@@ -231,7 +231,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getProfiles, setActiveProfileID } from '../services/appApi'
 import { getPomodoroTimerState } from '../services/pomodoroApi'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 
 // ── Props / Emits ─────────────────────────────────────────────────────────────
 
@@ -364,7 +364,8 @@ function handleInputKeydown(e) {
 
 onMounted(() => {
   try {
-    const unsubTick = EventsOn('timerTicked', (data) => {
+    const unsubTick = Events.On('timerTicked', (ev) => {
+      const data = ev?.data ?? ev
       if (data && typeof data.remainingSec === 'number') {
         pomoRemainSec.value = data.remainingSec
         pomoRunning.value = true
@@ -372,7 +373,7 @@ onMounted(() => {
     })
     if (typeof unsubTick === 'function') unsubs.push(unsubTick)
 
-    const unsubDone = EventsOn('timerCompleted', () => {
+    const unsubDone = Events.On('timerCompleted', () => {
       pomoRunning.value = false
     })
     if (typeof unsubDone === 'function') unsubs.push(unsubDone)

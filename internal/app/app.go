@@ -25,7 +25,7 @@ import (
 	pomotimer "ai-tutor/internal/pomodoro/services/timer"
 
 	"github.com/google/uuid"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type llmProviderInterface interface {
@@ -148,9 +148,21 @@ func (a *App) initIndexQueue(ctx context.Context, repo *db.Repository) {
 	}
 }
 
-// Startup is called when Wails initializes the application.
+// ServiceStartup is called when Wails v3 initializes the service.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	a.startup(ctx)
+	return nil
+}
+
+// Startup is kept as a convenience entrypoint for tests/legacy callers.
 func (a *App) Startup(ctx context.Context) {
 	a.startup(ctx)
+}
+
+func (a *App) emitEvent(name string, data ...any) {
+	if wailsApp := application.Get(); wailsApp != nil {
+		wailsApp.Event.Emit(name, data...)
+	}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -220,8 +232,14 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-// Shutdown is called when the Wails application is shutting down.
-func (a *App) Shutdown(ctx context.Context) {
+// ServiceShutdown is called when Wails v3 shuts down the service.
+func (a *App) ServiceShutdown() error {
+	a.shutdown()
+	return nil
+}
+
+// Shutdown is kept as a convenience entrypoint for tests/legacy callers.
+func (a *App) Shutdown(_ context.Context) {
 	a.shutdown()
 }
 
@@ -767,7 +785,7 @@ func (a *App) enableRAGUserSettings() error {
 
 func (a *App) acquireAndStageAssets(am *runtime.AssetManager) error {
 	err := am.AcquireAssets(func(status string, percent int, msg, detail string) {
-		wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+		a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 			"status":  status,
 			"percent": percent,
 			"message": msg,
@@ -822,7 +840,7 @@ func (a *App) applyVectorDBAndEmbedder(newRepo *db.Repository, emb *embeddings.O
 }
 
 func (a *App) buildVectorIndex(emb *embeddings.OnnxEmbedder) error {
-	wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+	a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 		"status":  "indexing",
 		"percent": 98,
 		"message": "Indexing topics for AI retrieval...",
@@ -847,7 +865,7 @@ func (a *App) finalizeRAGSetup() {
 	a.indexQueue.Start()
 	a.aiMutex.Unlock()
 
-	wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+	a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 		"status":  "ready",
 		"percent": 100,
 		"message": "Local AI retrieval is fully ready!",
@@ -902,7 +920,7 @@ func (a *App) reloadRetrievalEngine() error {
 
 func emitRagSetupFailed(a *App, reason string) {
 	utils.Errorf("RAG setup failed: %s", reason)
-	wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+	a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 		"status":      "failed",
 		"percent":     100,
 		"message":     "RAG initialization failed",
@@ -944,18 +962,14 @@ func (a *App) StartTopicAudioOverview(topicID string, notebookID string, startPa
 			a.audioOverviewMu.Unlock()
 		}()
 
-		if a.ctx != nil {
-			wailsruntime.EventsEmit(a.ctx, "audio:overview:start", map[string]interface{}{
-				"topic_id":      topicID,
-				"generation_id": generationID,
-			})
-		}
+		a.emitEvent("audio:overview:start", map[string]interface{}{
+			"topic_id":      topicID,
+			"generation_id": generationID,
+		})
 
 		err := studySvc.GenerateAudioOverview(ctx, topicID, notebookID, startPage, endPage, voice, func(chunk study.AudioChunk) error {
-			if a.ctx != nil {
-				chunk.GenerationID = generationID
-				wailsruntime.EventsEmit(a.ctx, "audio:overview:chunk", chunk)
-			}
+			chunk.GenerationID = generationID
+			a.emitEvent("audio:overview:chunk", chunk)
 			return nil
 		})
 
@@ -963,22 +977,18 @@ func (a *App) StartTopicAudioOverview(topicID string, notebookID string, startPa
 			if ctx.Err() == context.Canceled {
 				return
 			}
-			if a.ctx != nil {
-				wailsruntime.EventsEmit(a.ctx, "audio:overview:error", map[string]interface{}{
-					"error":         err.Error(),
-					"topic_id":      topicID,
-					"generation_id": generationID,
-				})
-			}
-			return
-		}
-
-		if a.ctx != nil {
-			wailsruntime.EventsEmit(a.ctx, "audio:overview:complete", map[string]interface{}{
+			a.emitEvent("audio:overview:error", map[string]interface{}{
+				"error":         err.Error(),
 				"topic_id":      topicID,
 				"generation_id": generationID,
 			})
+			return
 		}
+
+		a.emitEvent("audio:overview:complete", map[string]interface{}{
+			"topic_id":      topicID,
+			"generation_id": generationID,
+		})
 	}()
 
 	return map[string]interface{}{"status": "started", "topic_id": topicID, "generation_id": generationID}

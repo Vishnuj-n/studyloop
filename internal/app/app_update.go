@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed VERSION
@@ -164,13 +164,17 @@ func (a *App) CheckForUpdates() map[string]interface{} {
 // OpenRepoURL opens the GitHub repository releases page in the user's default system browser.
 func (a *App) OpenRepoURL() {
 	// ponytail: use native OS browser via Wails runtime wrapper
-	wailsruntime.BrowserOpenURL(a.ctx, "https://github.com/Vishnuj-n/studyloop/releases")
+	if wailsApp := application.Get(); wailsApp != nil {
+		_ = wailsApp.Browser.OpenURL("https://github.com/Vishnuj-n/studyloop/releases")
+	}
 }
 
 // OpenURLInBrowser opens any external URL in the user's default system browser.
 func (a *App) OpenURLInBrowser(urlStr string) {
-	if a.ctx != nil && strings.TrimSpace(urlStr) != "" {
-		wailsruntime.BrowserOpenURL(a.ctx, strings.TrimSpace(urlStr))
+	if strings.TrimSpace(urlStr) != "" {
+		if wailsApp := application.Get(); wailsApp != nil {
+			_ = wailsApp.Browser.OpenURL(strings.TrimSpace(urlStr))
+		}
 	}
 }
 
@@ -275,8 +279,8 @@ func (a *App) DownloadAndApplyUpdate() map[string]interface{} {
 				if totalBytes > 0 {
 					percent = float64(downloaded) / float64(totalBytes) * 100.0
 				}
-				if a.ctx != nil {
-					wailsruntime.EventsEmit(a.ctx, "update:progress", map[string]interface{}{
+				if wailsApp := application.Get(); wailsApp != nil {
+					wailsApp.Event.Emit("update:progress", map[string]interface{}{
 						"percentage": percent,
 						"downloaded": downloaded,
 						"total":      totalBytes,
@@ -303,8 +307,8 @@ func (a *App) DownloadAndApplyUpdate() map[string]interface{} {
 	// Graceful shutdown so file locks are released
 	go func() {
 		time.Sleep(500 * time.Millisecond)
-		if a.ctx != nil {
-			wailsruntime.Quit(a.ctx)
+		if wailsApp := application.Get(); wailsApp != nil {
+			wailsApp.Quit()
 		}
 	}()
 

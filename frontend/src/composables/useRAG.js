@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { initializeRAG } from '../services/appApi'
-import { EventsOn, EventsOff } from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 
 export function useRAG(settings) {
   const showRagModal = ref(false)
@@ -33,8 +33,9 @@ export function useRAG(settings) {
     ragMessage.value = 'Checking system specifications...'
     ragDetail.value = ''
 
-    EventsOff('rag-setup-progress')
-    EventsOn('rag-setup-progress', (data) => {
+    Events.Off('rag-setup-progress')
+    Events.On('rag-setup-progress', (ev) => {
+      const data = ev?.data ?? ev
       console.log('[Settings] RAG setup progress:', data)
       if (data.status) ragStatus.value = data.status
       if (data.percent !== undefined) ragPercent.value = data.percent
@@ -43,12 +44,12 @@ export function useRAG(settings) {
       if (data.errorReason) {
         ragError.value = data.errorReason
         isSettingUpRag.value = false
-        EventsOff('rag-setup-progress')
+        Events.Off('rag-setup-progress')
       }
       if (data.status === 'ready') {
         ragSetupCompleted.value = true
         isSettingUpRag.value = false
-        EventsOff('rag-setup-progress')
+        Events.Off('rag-setup-progress')
       }
     })
 
@@ -57,13 +58,13 @@ export function useRAG(settings) {
         if (res.error) {
           ragError.value = res.error
           isSettingUpRag.value = false
-          EventsOff('rag-setup-progress')
+          Events.Off('rag-setup-progress')
         }
       })
       .catch((err) => {
         ragError.value = err.message || 'RAG setup failed.'
         isSettingUpRag.value = false
-        EventsOff('rag-setup-progress')
+        Events.Off('rag-setup-progress')
       })
   }
 
@@ -82,7 +83,7 @@ export function useRAG(settings) {
   }
 
   function cleanup() {
-    EventsOff('rag-setup-progress')
+    Events.Off('rag-setup-progress')
   }
 
   function openRagModal() {

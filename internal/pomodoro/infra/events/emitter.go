@@ -3,7 +3,7 @@ package events
 import (
 	"context"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // Emitter abstracts Wails event emission so services can be tested without Wails.
@@ -22,7 +22,9 @@ func NewWailsEmitter(ctx context.Context) *WailsEmitter {
 }
 
 func (e *WailsEmitter) Emit(event string, data any) {
-	runtime.EventsEmit(e.ctx, event, data)
+	if wailsApp := application.Get(); wailsApp != nil {
+		wailsApp.Event.Emit(event, data)
+	}
 }
 
 // Noop is a no-op emitter suitable for unit tests.

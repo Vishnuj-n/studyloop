@@ -11,7 +11,7 @@ import (
 	"ai-tutor/internal/models"
 	"ai-tutor/internal/utils"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // IndexerConfig holds indexing configuration
@@ -282,7 +282,9 @@ func (vi *VectorIndexer) emitIndexingProgress(topicID string, processed, total, 
 		"failed_chunks":    failed,
 		"percent":          int((float64(processed) / float64(total)) * 100),
 	}
-	wailsruntime.EventsEmit(vi.ctx, "ingestion-progress", payload)
+	if wailsApp := application.Get(); wailsApp != nil {
+		wailsApp.Event.Emit("ingestion-progress", payload)
+	}
 }
 
 // IndexNotebook generates and stores embeddings for all chunks of a notebook.
@@ -336,7 +338,9 @@ func (vi *VectorIndexer) emitNotebookIndexingProgress(notebookID string, process
 		"failed_chunks":    failed,
 		"percent":          int((float64(processed) / float64(total)) * 100),
 	}
-	wailsruntime.EventsEmit(vi.ctx, "notebook-indexing-progress", payload)
+	if wailsApp := application.Get(); wailsApp != nil {
+		wailsApp.Event.Emit("notebook-indexing-progress", payload)
+	}
 }
 
 // optimalBatchSize calculates the batch size for background ONNX embedding inference.

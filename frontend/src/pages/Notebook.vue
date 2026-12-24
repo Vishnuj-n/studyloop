@@ -164,10 +164,7 @@ import {
   getNotebookCertificateStats,
 } from '../services/appApi'
 import { useClerkAuth } from '../services/clerkAuth'
-import {
-  EventsOff,
-  EventsOn,
-} from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 
 import NotebookUpload from '../components/NotebookUpload.vue'
 import NotebookCard from '../components/NotebookCard.vue'
@@ -280,7 +277,7 @@ async function setStudyStatus(notebookID, status) {
 }
 
 onMounted(async () => {
-  EventsOn('ingestion-progress', handleIngestionProgress)
+  Events.On('ingestion-progress', (ev) => handleIngestionProgress(ev?.data ?? ev))
 
   // Load active profile for Smart Shelf profile scoping
   try {
@@ -318,7 +315,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  EventsOff('ingestion-progress')
+  Events.Off('ingestion-progress')
 })
 
 const extractionProgressMap = ref({})

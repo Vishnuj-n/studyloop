@@ -15,7 +15,7 @@ import (
 	"ai-tutor/internal/utils"
 
 	"github.com/google/uuid"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type ankiExtensionOutput struct {
@@ -36,15 +36,14 @@ type ankiExtensionOutput struct {
 
 // SelectAnkiFile opens a native desktop file picker for .apkg / .colpkg files.
 func (a *App) SelectAnkiFile() map[string]interface{} {
-	selectedPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Select Anki Deck Package",
-		Filters: []wailsruntime.FileFilter{
-			{
-				DisplayName: "Anki Packages (*.apkg, *.colpkg)",
-				Pattern:     "*.apkg;*.colpkg",
-			},
-		},
-	})
+	wailsApp := application.Get()
+	if wailsApp == nil {
+		return map[string]interface{}{"error": "application not initialized"}
+	}
+	selectedPath, err := wailsApp.Dialog.OpenFile().
+		SetTitle("Select Anki Deck Package").
+		AddFilter("Anki Packages (*.apkg, *.colpkg)", "*.apkg;*.colpkg").
+		PromptForSingleSelection()
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}

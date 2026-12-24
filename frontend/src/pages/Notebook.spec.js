@@ -4,11 +4,13 @@ import Notebook from './Notebook.vue'
 import * as appApi from '../services/appApi'
 
 // Mock Wails runtime
-window.runtime = {
-  EventsOn: vi.fn(),
-  EventsOnMultiple: vi.fn(),
-  EventsOff: vi.fn(),
-}
+vi.mock('@wailsio/runtime', () => ({
+  Events: {
+    On: vi.fn(),
+    OnMultiple: vi.fn(),
+    Off: vi.fn(),
+  },
+}))
 
 vi.mock('../services/appApi', () => ({
   getNotebooks: vi.fn(),

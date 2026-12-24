@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,28 +17,37 @@ import (
 	"ai-tutor/internal/utils"
 
 	"github.com/joho/godotenv"
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/logger"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
-type wailsLogger struct{}
+type wailsSlogHandler struct{}
 
-func (l *wailsLogger) Print(message string)   { utils.Infof("[WAILS] %s", message) }
-func (l *wailsLogger) Trace(message string)   { utils.Debugf("[WAILS:TRACE] %s", message) }
-func (l *wailsLogger) Debug(message string)   { utils.Debugf("[WAILS:DEBUG] %s", message) }
-func (l *wailsLogger) Info(message string)    { utils.Infof("[WAILS] %s", message) }
-func (l *wailsLogger) Warning(message string) { utils.Warnf("[WAILS] %s", message) }
-func (l *wailsLogger) Error(message string)   { utils.Errorf("[WAILS] %s", message) }
-func (l *wailsLogger) Fatal(message string)   { utils.Errorf("[WAILS:FATAL] %s", message) }
+func (h *wailsSlogHandler) Enabled(_ context.Context, _ slog.Level) bool { return true }
 
-var _ logger.Logger = (*wailsLogger)(nil)
+func (h *wailsSlogHandler) Handle(_ context.Context, r slog.Record) error {
+	msg := r.Message
+	r.Attrs(func(attr slog.Attr) bool {
+		msg += fmt.Sprintf(" %s=%v", attr.Key, attr.Value.Any())
+		return true
+	})
+	switch {
+	case r.Level >= slog.LevelError:
+		utils.Errorf("[WAILS] %s", msg)
+	case r.Level >= slog.LevelWarn:
+		utils.Warnf("[WAILS] %s", msg)
+	case r.Level >= slog.LevelInfo:
+		utils.Infof("[WAILS] %s", msg)
+	default:
+		utils.Debugf("[WAILS:DEBUG] %s", msg)
+	}
+	return nil
+}
+
+func (h *wailsSlogHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+func (h *wailsSlogHandler) WithGroup(_ string) slog.Handler      { return h }
 
 func writeCrashLog(appDir string, recovered any, stack []byte) {
 	crashPath := "crash.log"
@@ -79,60 +90,72 @@ func main() {
 	a := app.NewApp()
 
 	lockID := "8f4e2a1b-9c3d-4e5f-b6a7-1c2d3e4f5a6b"
-	var winOpts *windows.Options
-	enableSmartScreen := false
+	var winOpts application.WindowsOptions
 	if os.Getenv("APP_ENV") == "dev" {
 		lockID = "studyloop-dev-instance-lock"
 		if dataDir := os.Getenv("STUDYLOOP_WEBVIEW_DATA_DIR"); dataDir != "" {
-			winOpts = &windows.Options{
-				WebviewUserDataPath: dataDir,
-			}
-			// Keep AdditionalBrowserArgs empty so WebView2 honors WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS (e.g., CDP).
-			enableSmartScreen = true
+			winOpts.WebviewUserDataPath = dataDir
+		}
+		if args := strings.Fields(os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")); len(args) > 0 {
+			winOpts.AdditionalBrowserArgs = args
 		}
 	}
 
+	var mainWindow *application.WebviewWindow
+
 	// Create application with options
-	err := wails.Run(&options.App{
-		Title:                            "Studyloop",
-		Width:                            1024,
-		Height:                           768,
-		WindowStartState:                 options.Maximised,
-		Logger:                           &wailsLogger{},
-		Windows:                          winOpts,
-		EnableFraudulentWebsiteDetection: enableSmartScreen,
-		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId: lockID,
-			OnSecondInstanceLaunch: func(secondInstanceData options.SecondInstanceData) {
+	wailsApp := application.New(application.Options{
+		Name:        "Studyloop",
+		Description: "A Persistent Guided Study Queue application",
+		Logger:      slog.New(&wailsSlogHandler{}),
+		Windows:     winOpts,
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: lockID,
+			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
 				// ponytail: focus existing window if user opens executable again
-				if ctx := a.GetCtx(); ctx != nil {
-					wailsruntime.WindowUnminimise(ctx)
-					wailsruntime.Show(ctx)
+				if mainWindow != nil {
+					mainWindow.UnMinimise()
+					mainWindow.Show()
 				}
 			},
 		},
-		AssetServer: &assetserver.Options{
-			Assets:  assets,
-			Handler: customAssetHandler(a),
+		Assets: application.AssetOptions{
+			Handler:    application.AssetFileServerFS(assets),
+			Middleware: customAssetMiddleware(a),
 		},
-		BackgroundColour: &options.RGBA{R: 249, G: 249, B: 251, A: 255},
-		OnStartup:        a.Startup,
-		OnShutdown:       a.Shutdown,
-		Debug: options.Debug{
-			OpenInspectorOnStartup: true,
-		},
-		Bind: []interface{}{
-			a,
+		Services: []application.Service{
+			application.NewService(a),
 		},
 	})
 
+	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:                  "Studyloop",
+		Width:                  1024,
+		Height:                 768,
+		StartState:             application.WindowStateMaximised,
+		BackgroundColour:       application.NewRGBA(249, 249, 251, 255),
+		OpenInspectorOnStartup: true,
+		URL:                    "/",
+	})
+
+	err := wailsApp.Run()
 	if err != nil {
-		utils.Errorf("wails.Run failed: %v", err)
+		utils.Errorf("wailsApp.Run failed: %v", err)
 		println("Error:", err.Error())
 	}
 }
 
+func customAssetMiddleware(a *app.App) application.Middleware {
+	return func(next http.Handler) http.Handler {
+		return customAssetHandlerWithNext(a, next)
+	}
+}
+
 func customAssetHandler(a *app.App) http.Handler {
+	return customAssetHandlerWithNext(a, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+}
+
+func customAssetHandlerWithNext(a *app.App, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if strings.HasPrefix(req.URL.Path, "/notebooks/") {
 			if a == nil {
@@ -186,6 +209,8 @@ func customAssetHandler(a *app.App) http.Handler {
 			http.StripPrefix(prefix, http.FileServer(fs)).ServeHTTP(rw, req)
 			return
 		}
+
+		next.ServeHTTP(rw, req)
 	})
 }
 

@@ -108,7 +108,7 @@ import {
 } from '../services/pomodoroApi'
 import { playStudyChime } from '../services/calendarService'
 import { useToast } from '../composables/useToast'
-import { EventsOn } from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 
 const { showNotice } = useToast()
 
@@ -272,14 +272,15 @@ onMounted(async () => {
   await loadConfiguration()
 
   try {
-    const unsubTick = EventsOn('timerTicked', (data) => {
+    const unsubTick = Events.On('timerTicked', (ev) => {
+      const data = ev?.data ?? ev
       if (data && typeof data.remainingSec === 'number') {
         remainSec.value = data.remainingSec
       }
     })
     if (typeof unsubTick === 'function') unsubs.push(unsubTick)
 
-    const unsubDone = EventsOn('timerCompleted', async () => {
+    const unsubDone = Events.On('timerCompleted', async () => {
       isPaused.value = false
       isRunning.value = false
       playStudyChime()
@@ -306,7 +307,8 @@ onMounted(async () => {
     })
     if (typeof unsubDone === 'function') unsubs.push(unsubDone)
 
-    const unsubAudio = EventsOn('audioStateChanged', (data) => {
+    const unsubAudio = Events.On('audioStateChanged', (ev) => {
+      const data = ev?.data ?? ev
       if (!data) return
       isAudioPlaying.value = data.state === 'playing'
       trackName.value = data.trackName || ''

@@ -8,7 +8,7 @@ import (
 
 	"ai-tutor/internal/pomodoro/domain"
 	"ai-tutor/internal/runtime"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ── Pomodoro Timer methods (bound to Wails JS) ──────────────────────────────────
@@ -179,10 +179,14 @@ func (a *App) PomodoroPickMusicFile() (string, error) {
 	if a.ctx == nil {
 		return "", fmt.Errorf("app context unavailable")
 	}
-	srcPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title:   "Select MP3 file",
-		Filters: []wailsruntime.FileFilter{{DisplayName: "MP3 Audio (*.mp3)", Pattern: "*.mp3"}},
-	})
+	wailsApp := application.Get()
+	if wailsApp == nil {
+		return "", fmt.Errorf("app context unavailable")
+	}
+	srcPath, err := wailsApp.Dialog.OpenFile().
+		SetTitle("Select MP3 file").
+		AddFilter("MP3 Audio (*.mp3)", "*.mp3").
+		PromptForSingleSelection()
 	if err != nil || srcPath == "" {
 		return srcPath, err
 	}
@@ -208,9 +212,15 @@ func (a *App) PomodoroPickMusicFolder() (string, error) {
 	if a.ctx == nil {
 		return "", fmt.Errorf("app context unavailable")
 	}
-	path, err := wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Select music folder",
-	})
+	wailsApp := application.Get()
+	if wailsApp == nil {
+		return "", fmt.Errorf("app context unavailable")
+	}
+	path, err := wailsApp.Dialog.OpenFile().
+		SetTitle("Select music folder").
+		CanChooseFiles(false).
+		CanChooseDirectories(true).
+		PromptForSingleSelection()
 	if err != nil {
 		return "", err
 	}

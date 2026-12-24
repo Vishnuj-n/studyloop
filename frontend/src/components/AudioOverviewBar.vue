@@ -84,7 +84,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import BaseIcon from './BaseIcon.vue'
 import { startTopicAudioOverview, stopTopicAudioOverview } from '../services/appApi'
-import { EventsOn, EventsOff } from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 import { useExtensions } from '../composables/useExtensions'
 
 const props = defineProps({
@@ -305,7 +305,8 @@ function handleClose() {
 onMounted(() => {
   initAudio()
 
-  EventsOn('audio:overview:start', (data) => {
+  Events.On('audio:overview:start', (ev) => {
+    const data = ev?.data ?? ev
     if (data?.generation_id && activeGenerationId.value && data.generation_id !== activeGenerationId.value) {
       return
     }
@@ -316,7 +317,8 @@ onMounted(() => {
     errorMessage.value = ''
   })
 
-  EventsOn('audio:overview:chunk', (chunk) => {
+  Events.On('audio:overview:chunk', (ev) => {
+    const chunk = ev?.data ?? ev
     if (chunk?.generation_id && activeGenerationId.value && chunk.generation_id !== activeGenerationId.value) {
       return
     }
@@ -349,7 +351,8 @@ onMounted(() => {
     }
   })
 
-  EventsOn('audio:overview:complete', (data) => {
+  Events.On('audio:overview:complete', (ev) => {
+    const data = ev?.data ?? ev
     if (data?.generation_id && activeGenerationId.value && data.generation_id !== activeGenerationId.value) {
       return
     }
@@ -360,7 +363,8 @@ onMounted(() => {
     }
   })
 
-  EventsOn('audio:overview:error', (data) => {
+  Events.On('audio:overview:error', (ev) => {
+    const data = ev?.data ?? ev
     if (data?.generation_id && activeGenerationId.value && data.generation_id !== activeGenerationId.value) {
       return
     }
@@ -372,10 +376,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   cleanupSession()
-  EventsOff('audio:overview:start')
-  EventsOff('audio:overview:chunk')
-  EventsOff('audio:overview:complete')
-  EventsOff('audio:overview:error')
+  Events.Off('audio:overview:start')
+  Events.Off('audio:overview:chunk')
+  Events.Off('audio:overview:complete')
+  Events.Off('audio:overview:error')
 })
 
 watch(

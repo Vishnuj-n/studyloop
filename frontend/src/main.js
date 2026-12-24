@@ -3,6 +3,7 @@ import App from './App.vue'
 import router from './router'
 import { useToast } from './composables/useToast'
 import BaseIcon from './components/BaseIcon.vue'
+import { LogClientError } from '../bindings/ai-tutor/internal/app/app.js'
 import './style.css'
 import './assets/shared.css'
 import 'katex/dist/katex.min.css'
@@ -15,7 +16,7 @@ function reportClientError(source, err) {
   try {
     const message = err?.message || String(err)
     const stack = err?.stack ? String(err.stack) : ''
-    const res = window.go?.app?.App?.LogClientError?.(source, message, stack)
+    const res = LogClientError?.(source, message, stack)
     if (res && typeof res.catch === 'function') {
       res.catch(() => {})
     }

@@ -394,7 +394,7 @@ import {
   testLLMConnection as testLLMConnectionApi,
   openURLInBrowser,
 } from '../services/appApi'
-import { EventsOn, EventsOff } from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 import { applyTheme } from '../utils/theme'
 
 const router = useRouter()
@@ -724,8 +724,9 @@ function startRagSetup() {
   ragDetail.value = ''
 
   // Always unsubscribe first so retries don't stack duplicate listeners.
-  EventsOff('rag-setup-progress')
-  EventsOn('rag-setup-progress', (data) => {
+  Events.Off('rag-setup-progress')
+  Events.On('rag-setup-progress', (ev) => {
+    const data = ev?.data ?? ev
     console.log('[Onboarding] RAG setup progress:', data)
     if (data.status) ragStatus.value = data.status
     if (data.percent !== undefined) ragPercent.value = data.percent
@@ -734,13 +735,13 @@ function startRagSetup() {
     if (data.errorReason) {
       ragError.value = data.errorReason
       isSettingUpRag.value = false
-      EventsOff('rag-setup-progress')
+      Events.Off('rag-setup-progress')
     }
 
     if (data.status === 'ready') {
       ragSetupCompleted.value = true
       isSettingUpRag.value = false
-      EventsOff('rag-setup-progress')
+      Events.Off('rag-setup-progress')
       setTimeout(() => {
         completeOnboarding()
       }, 1000)
@@ -752,18 +753,18 @@ function startRagSetup() {
       if (res.error) {
         ragError.value = res.error
         isSettingUpRag.value = false
-        EventsOff('rag-setup-progress')
+        Events.Off('rag-setup-progress')
       }
     })
     .catch((err) => {
       ragError.value = err.message || 'RAG setup failed.'
       isSettingUpRag.value = false
-      EventsOff('rag-setup-progress')
+      Events.Off('rag-setup-progress')
     })
 }
 
 onUnmounted(() => {
-  EventsOff('rag-setup-progress')
+  Events.Off('rag-setup-progress')
 })
 
 async function completeOnboarding() {
