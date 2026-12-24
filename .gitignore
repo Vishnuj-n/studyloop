@@ -46,3 +46,4 @@ unvibecode_results/
 .ci-remediation/
 *.xml
 repomix/
+third_party/

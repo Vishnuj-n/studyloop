@@ -43,14 +43,21 @@
           <div class="metrics-grid">
             <div class="metric-item">
               <span class="metric-label">Remaining Workload</span>
-              <span class="metric-value">{{ pace?.remaining_sessions || 0 }} sessions</span>
-              <span class="metric-subtext">~{{ formatNumber(pace?.remaining_words || 0) }} words total</span>
+              <span class="metric-value">
+                ~{{ pace?.remaining_sessions || 0 }} est. {{ (pace?.remaining_sessions || 0) === 1 ? 'session' : 'sessions' }}
+              </span>
+              <span class="metric-subtext">
+                {{ pace?.target_session_words
+                  ? `~${formatNumber(pace?.remaining_words || 0)} unread words (${formatNumber(pace.target_session_words)}/session)`
+                  : `~${formatNumber(pace?.remaining_words || 0)} unread words`
+                }}
+              </span>
             </div>
 
             <div class="metric-item">
               <span class="metric-label">Scheduled Windows</span>
-              <span class="metric-value">{{ pace?.remaining_windows || 0 }} study windows</span>
-              <span class="metric-subtext">{{ isSelfPaced ? 'Self-paced (no deadline)' : 'Before exam target date' }}</span>
+              <span class="metric-value">{{ pace?.remaining_windows || 0 }} study {{ (pace?.remaining_windows || 0) === 1 ? 'window' : 'windows' }}</span>
+              <span class="metric-subtext">{{ isSelfPaced ? 'Self-paced (no deadline)' : `${pace?.slots_per_day || 1}/day before target date` }}</span>
             </div>
           </div>
 
@@ -61,13 +68,13 @@
                 Self-paced learning — progress through the queue at your own routine velocity
               </template>
               <template v-else-if="isDeadlinePassed">
-                Target date has passed with {{ pace?.remaining_sessions || 0 }} sessions remaining
+                Target date has passed with ~{{ pace?.remaining_sessions || 0 }} est. {{ (pace?.remaining_sessions || 0) === 1 ? 'session' : 'sessions' }} remaining
               </template>
               <template v-else-if="uncoveredCount > 0">
-                ~{{ uncoveredCount }} {{ uncoveredCount === 1 ? 'session' : 'sessions' }} uncovered by current routine
+                ~{{ uncoveredCount }} est. {{ uncoveredCount === 1 ? 'session' : 'sessions' }} uncovered by current routine
               </template>
               <template v-else>
-                All {{ pace?.remaining_sessions || 0 }} sessions covered by scheduled routine
+                All {{ pace?.remaining_sessions || 0 }} est. {{ (pace?.remaining_sessions || 0) === 1 ? 'session' : 'sessions' }} covered by scheduled routine
               </template>
             </div>
           </div>
@@ -83,7 +90,7 @@
             <div class="metric-item">
               <span class="metric-label">Recent Rhythm</span>
               <span class="metric-value">
-                {{ pace?.sessions_past_7_days ? `~${pace.sessions_past_7_days} sessions / week` : '—' }}
+                {{ pace?.sessions_past_7_days ? `${pace.sessions_past_7_days} ${pace.sessions_past_7_days === 1 ? 'session' : 'sessions'} / week` : '—' }}
               </span>
               <span class="metric-subtext">Completed in past 7 days</span>
             </div>

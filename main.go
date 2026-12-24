@@ -2,15 +2,21 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"ai-tutor/internal/app"
+	appRuntime "ai-tutor/internal/runtime"
 	"ai-tutor/internal/utils"
 
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -19,8 +25,54 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+type wailsLogger struct{}
+
+func (l *wailsLogger) Print(message string)   { utils.Infof("[WAILS] %s", message) }
+func (l *wailsLogger) Trace(message string)   { utils.Debugf("[WAILS:TRACE] %s", message) }
+func (l *wailsLogger) Debug(message string)   { utils.Debugf("[WAILS:DEBUG] %s", message) }
+func (l *wailsLogger) Info(message string)    { utils.Infof("[WAILS] %s", message) }
+func (l *wailsLogger) Warning(message string) { utils.Warnf("[WAILS] %s", message) }
+func (l *wailsLogger) Error(message string)   { utils.Errorf("[WAILS] %s", message) }
+func (l *wailsLogger) Fatal(message string)   { utils.Errorf("[WAILS:FATAL] %s", message) }
+
+var _ logger.Logger = (*wailsLogger)(nil)
+
+func writeCrashLog(appDir string, recovered any, stack []byte) {
+	crashPath := "crash.log"
+	if appDir != "" {
+		logDir := filepath.Join(appDir, "logs")
+		if err := os.MkdirAll(logDir, 0755); err == nil {
+			crashPath = filepath.Join(logDir, "crash.log")
+		}
+	}
+	f, err := os.OpenFile(crashPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = fmt.Fprintf(f, "[%s] PANIC: %v\n%s\n", time.Now().Format(time.RFC3339), recovered, string(stack))
+}
+
 func main() {
 	_ = godotenv.Load()
+
+	appDir, appDirErr := appRuntime.ResolveAppDir()
+	if appDirErr == nil {
+		if logErr := utils.InitMultiFileLogger(appDir); logErr != nil {
+			println("Logger init error:", logErr.Error())
+		}
+	} else {
+		println("ResolveAppDir error:", appDirErr.Error())
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			stack := debug.Stack()
+			utils.Errorf("panic recovered in main: %v\n%s", r, string(stack))
+			writeCrashLog(appDir, r, stack)
+			utils.CloseMultiFileLogger()
+		}
+	}()
 
 	// Create an instance of the app structure
 	a := app.NewApp()
@@ -36,6 +88,7 @@ func main() {
 		Width:            1024,
 		Height:           768,
 		WindowStartState: options.Maximised,
+		Logger:           &wailsLogger{},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: lockID,
 			OnSecondInstanceLaunch: func(secondInstanceData options.SecondInstanceData) {
@@ -62,6 +115,7 @@ func main() {
 	})
 
 	if err != nil {
+		utils.Errorf("wails.Run failed: %v", err)
 		println("Error:", err.Error())
 	}
 }

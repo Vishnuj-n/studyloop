@@ -26,6 +26,7 @@
   - Use `go test -run=^$ ./internal/...` for instant compilation & type-checking without test execution.
   - Use `go test -short ./internal/...` for rapid (<2s) whole-repo unit test verification during development.
   - Full `go test ./internal/...` must pass before final commits and PR merges.
+- **Fast Codebase Search**: Never run `rg` from the repo root with `--hidden` or `--no-ignore` (it stalls walking ~47k+ files in `extensions/` and `node_modules/`). Prefer `git grep` for tracked files, or scope `rg` to target directories (e.g., `internal/`, `cmd/`, `frontend/src/`).
 
 ---
 

@@ -995,3 +995,15 @@ func (a *App) StopTopicAudioOverview() map[string]interface{} {
 	}
 	return map[string]interface{}{"status": "stopped"}
 }
+
+const maxClientErrorStackLen = 4096
+
+// LogClientError logs frontend runtime/UI errors to the backend application log
+// and reports an anonymous error event if telemetry is available.
+func (a *App) LogClientError(source, message, stack string) {
+	if len(stack) > maxClientErrorStackLen {
+		stack = stack[:maxClientErrorStackLen] + "...(truncated)"
+	}
+	utils.Errorf("[CLIENT_ERROR] source=%s message=%s stack=%s", source, message, stack)
+	telemetry.SendErrorEvent(a.getRepoDirect(), getAppVersion(), source)
+}

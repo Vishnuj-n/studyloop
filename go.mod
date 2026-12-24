@@ -62,3 +62,4 @@ require (
 )
 
 // replace github.com/wailsapp/wails/v2 v2.11.0 => C:\Users\vishn\go\pkg\mod
+replace github.com/wailsapp/go-webview2 => ./third_party/go-webview2

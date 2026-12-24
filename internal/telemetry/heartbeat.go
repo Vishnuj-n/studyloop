@@ -32,8 +32,51 @@ type HeartbeatPayload struct {
 // SendHeartbeat sends a minimal anonymous startup ping in a non-blocking goroutine.
 // ponytail: Stdlib only, fire-and-forget, zero locks or retry storms on failure.
 func SendHeartbeat(repo *db.Repository, appVersion string) {
+	sendTelemetryEvent(repo, "app_started", appVersion)
+}
+
+// SendErrorEvent sends a minimal anonymous error event in a non-blocking goroutine.
+func SendErrorEvent(repo *db.Repository, appVersion, source string) {
+	sendTelemetryEvent(repo, "app_error:"+sanitizeErrorSource(source), appVersion)
+}
+
+const maxErrorSourceLen = 64
+
+func sanitizeErrorSource(source string) string {
+	s := strings.TrimSpace(source)
+	if idx := strings.LastIndexAny(s, "/\\"); idx >= 0 {
+		s = s[idx+1:]
+	}
+
+	var b strings.Builder
+	prevUnderscore := false
+	for _, r := range s {
+		isSafe := (r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') ||
+			r == '_' || r == '-' || r == '.'
+		if isSafe {
+			b.WriteRune(r)
+			prevUnderscore = r == '_'
+		} else if !prevUnderscore && b.Len() > 0 {
+			b.WriteByte('_')
+			prevUnderscore = true
+		}
+		if b.Len() >= maxErrorSourceLen {
+			break
+		}
+	}
+
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "unknown"
+	}
+	return out
+}
+
+func sendTelemetryEvent(repo *db.Repository, eventName, appVersion string) {
 	go func() {
-		if repo == nil {
+		if repo == nil || eventName == "" {
 			return
 		}
 
@@ -88,7 +131,7 @@ func SendHeartbeat(repo *db.Repository, appVersion string) {
 
 		payload := HeartbeatPayload{
 			InstallationID: settings.AnonymousUserID,
-			Event:          "app_started",
+			Event:          eventName,
 			AppVersion:     ver,
 			Platform:       runtime.GOOS,
 			Architecture:   runtime.GOARCH,
@@ -119,7 +162,7 @@ func SendHeartbeat(repo *db.Repository, appVersion string) {
 		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-			utils.Infof("[TELEMETRY] Anonymous heartbeat sent successfully (v%s, %s/%s)", ver, runtime.GOOS, runtime.GOARCH)
+			utils.Infof("[TELEMETRY] Anonymous %s event sent successfully (v%s, %s/%s)", eventName, ver, runtime.GOOS, runtime.GOARCH)
 		}
 	}()
 }
