@@ -511,7 +511,7 @@ func (s *Service) ExtractMetadata(filePath string, fileType string) (*FileMetada
 	case "pdf":
 		file, reader, err := s.openPDF(filePath)
 		if err != nil {
-			return nil, err
+			return nil, formatPDFParseError(err)
 		}
 		defer func() {
 			_ = file.Close()
@@ -546,6 +546,14 @@ func optimalPDFWorkers(pageCount int) int {
 	return maxWorkers
 }
 
+func formatPDFParseError(err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "invalid header") || strings.Contains(msg, "missing %%EOF") || strings.Contains(msg, "startxref") {
+		return fmt.Errorf("%w — try Deep PDF (Pro) or re-save/repair this PDF in a PDF viewer", err)
+	}
+	return err
+}
+
 func (s *Service) extractPDFRange(filePath string, doc *ExtractedDocument, startPage, endPage int) error {
 	data, err := s.readFile(filePath)
 	if err != nil {
@@ -555,7 +563,7 @@ func (s *Service) extractPDFRange(filePath string, doc *ExtractedDocument, start
 	bytesReader := bytes.NewReader(data)
 	initReader, err := pdfreader.NewReader(bytesReader, int64(len(data)))
 	if err != nil {
-		return fmt.Errorf("failed to parse pdf: %w", err)
+		return fmt.Errorf("failed to parse pdf: %w", formatPDFParseError(err))
 	}
 
 	totalPages := initReader.NumPage()

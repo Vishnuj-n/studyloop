@@ -19,6 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -78,17 +79,28 @@ func main() {
 	a := app.NewApp()
 
 	lockID := "8f4e2a1b-9c3d-4e5f-b6a7-1c2d3e4f5a6b"
+	var winOpts *windows.Options
+	enableSmartScreen := false
 	if os.Getenv("APP_ENV") == "dev" {
 		lockID = "studyloop-dev-instance-lock"
+		if dataDir := os.Getenv("STUDYLOOP_WEBVIEW_DATA_DIR"); dataDir != "" {
+			winOpts = &windows.Options{
+				WebviewUserDataPath: dataDir,
+			}
+			// Keep AdditionalBrowserArgs empty so WebView2 honors WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS (e.g., CDP).
+			enableSmartScreen = true
+		}
 	}
 
 	// Create application with options
 	err := wails.Run(&options.App{
-		Title:            "Studyloop",
-		Width:            1024,
-		Height:           768,
-		WindowStartState: options.Maximised,
-		Logger:           &wailsLogger{},
+		Title:                            "Studyloop",
+		Width:                            1024,
+		Height:                           768,
+		WindowStartState:                 options.Maximised,
+		Logger:                           &wailsLogger{},
+		Windows:                          winOpts,
+		EnableFraudulentWebsiteDetection: enableSmartScreen,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: lockID,
 			OnSecondInstanceLaunch: func(secondInstanceData options.SecondInstanceData) {
