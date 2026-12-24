@@ -1,26 +1,40 @@
 ## ✨ Features
-- **New recall modes** – Choose between **`quiz_only`** and **`examiner_only`** modes, each with a follow‑up probe and improved audit handling.  
-- **Flashcard management** – Delete FSRS flashcards by specifying a page range, making it easier to clean up or reorganize study material.  
+
+- **Create Study Notes without Overwrites**  
+  You can now add new study notes while keeping existing ones intact. The UI now highlights successful actions and warnings with distinct theming.
+
+- **Studyloop MCP Server (read‑only)**
+  - A new standalone **`studyloop-mcp`** server is shipped with the app, exposing study state, library metadata, and logs via a simple CLI/API.
+  - Built‑in tools include:
+    - `get_study_status` – snapshot of streak, XP, due flashcards, etc.  
+    - `list_books` – view all notebooks/books and their metadata.  
+    - `list_tasks` & `list_profiles` – discover tasks and user profiles (sensitive data excluded).  
+    - `get_study_logs` – retrieve recent reading and quiz logs with date filters.  
+    - `search_knowledge` – semantic RAG search (available when RAG is enabled).  
+
+- **Hybrid Context Pack Generation**  
+  The new `generate_repomix` script lets power users create hybrid context packs for advanced study workflows.
+
+- **New Recall Modes & Flashcard Management**  
+  Additional recall modes give you more flexibility in spaced‑repetition practice, and flashcard handling has been refined for smoother review sessions.
 
 ## 🚀 Improvements
-- **Favicon added** for a polished browser tab experience.  
-- **Faster navigation** thanks to optimized route imports.  
-- **Written Assessment**  
-  - clearer feedback display and more accurate scoring logic.  
-  - updated loading messages and smoother question handling.  
-- **Tutor UI** – refined interaction style and increased component responsiveness for a more natural tutoring experience.  
-- **Student‑friendly copy** – clearer, plain‑language wording throughout the UI.  
-- **Notes ordering** – study notes are now automatically sorted in reading order.  
-- **Scoring system** – examiner attempts are tracked separately, milestone scores are correctly wired, and XP calculation bugs have been fixed.  
-- **Progress tracking** – completion percentages now reflect syllabus pages, and mid‑chapter topics remain open after a failed re‑quiz, giving you a more accurate sense of progress.  
+
+- **Robust Error Handling & Telemetry** – Enhanced logging throughout the app makes crashes easier to diagnose and improves overall stability.  
+- **Task Flow Simplification** – The obsolete “examiner” task type has been removed, streamlining the task list you see.  
+- **Database Concurrency** – Switched to WAL journal mode, delivering better performance when multiple operations run simultaneously.  
+- **UI Theming** – New CSS variables for success and warning states give a clearer visual feedback.  
+- **Build Process** – MCP server is now compiled automatically before the Wails UI build, ensuring a smoother installation experience.  
+- **Performance Tweaks** – Optimized internal map initialization for faster data handling.
 
 ## 🐛 Bug Fixes & Issue Resolutions
-- Fixed health‑check behavior: `--strict` now fails only on true integrity errors, issuing warnings for heuristic issues.  
-- Aligned rescue UI to prevent confusing fallback screens.  
-- Resolved UI credibility concerns with quick‑win tweaks and clearer copy.  
-- Corrected sorting of study notes to follow the intended reading sequence.  
-- Fixed XP inversion bug that affected experience point awards.  
-- Adjusted diagnostic pass boundaries and note handling to ensure consistent study flow.  
 
----  
+- Fixed a bug that could overwrite existing study notes during creation.  
+- Added a recovery mechanism that automatically clears tasks left in **RESERVED** status after an unexpected exit.  
+- Resolved schema normalization issues that affected MCP client compatibility.  
+- Patched edge‑case errors in the new study tools (status, books, logs, knowledge search).  
+- Corrected map initialization logic to prevent unnecessary memory overhead.
+
+---
+
 *Thanks for using Studyloop!*
