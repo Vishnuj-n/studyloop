@@ -10,9 +10,10 @@ Directory organization and package ownership. For architecture, see `ARCHITECTUR
 
 | File | Responsibility |
 |------|----------------|
-| `main.go` | Wails bootstrap |
+| `main.go` | Wails v3 bootstrap (`application.New`, `application.Service`, native `WindowsOptions.AdditionalBrowserArgs`) |
+| `Taskfile.yml`, `build/config.yml` | Wails v3 Taskfile build, dev mode, and server mode configuration |
 
-Wails application methods live in `internal/app/`.
+Wails application methods live in `internal/app/` (registered as an `application.Service` with `ServiceStartup`/`ServiceShutdown` hooks, generating typed JS bindings into `frontend/bindings/`).
 
 ### Internal Packages
 
@@ -145,7 +146,7 @@ frontend/src/
     CompressionBadge.vue # LLMLingua-2 background prompt compression stats
 
   services/
-    appApi.js            # Wails backend bridge
+    appApi.js            # Wails v3 backend bridge (imports generated frontend/bindings/ + @wailsio/runtime)
     markdown.js          # Markdown rendering utilities
 ```
 

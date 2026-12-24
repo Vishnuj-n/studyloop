@@ -28,8 +28,8 @@ Reader completes reading task only. Backend generates + activates QUIZ follow-up
 
 ### How
 
-- Go + Wails host core services + desktop runtime
-- Vue multi-page UI invokes typed backend commands
+- Go + Wails v3 (`v3.2.0`) `application.Service` host core services + desktop runtime (with native `AdditionalBrowserArgs` in `main.go`, multi-window, global shortcuts, OS notifications, system tray, and optional headless server mode via `wails3 task build:server`)
+- Vue multi-page UI invokes typed backend commands via generated `frontend/bindings/` and `@wailsio/runtime`
 - **SQLite `study_queue` table drives all user flows**
 - SQLite + sqlite-vec store topic-scoped embeddings locally
 - ONNX Runtime for local embedding inference via `yalue/onnxruntime_go`

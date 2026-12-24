@@ -114,25 +114,30 @@ StudyLoop is built on a **Local-First, BYOK (Bring Your Own Key)** architecture:
 #### Prerequisites
 - Go 1.26+
 - Node.js 20+
-- Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`)
+- Wails v3 CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@latest`)
+- CGO-capable compiler toolchain (required for `mattn/go-sqlite3`)
 
 #### Setup & Asset Download
 ```bash
 # macOS / Linux
 ./scripts/sync-deps.sh
 
-# Windows (pure Go build, no CGO required)
+# Windows
 ./scripts/windows-sync-deps.ps1
 ```
 
 #### Run Development Mode
 ```bash
-wails dev -tags sqlite_extension
+wails3 dev
 ```
 
 #### Production Build
 ```bash
-wails build -tags sqlite_extension
+# Desktop app
+wails3 build
+
+# Headless HTTP server mode
+wails3 task build:server
 ```
 
 ---
