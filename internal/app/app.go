@@ -28,12 +28,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-type llmProviderInterface interface {
-	GenerateAnswer(prompt string) (string, error)
-	ModelName() string
-	GetLimits() llm.ModelLimits
-}
-
 // App is the thin Wails bridge — no business logic lives here.
 type App struct {
 	ctx       context.Context
@@ -45,8 +39,8 @@ type App struct {
 	aiMutex           sync.Mutex
 	embedder          *embeddings.OnnxEmbedder
 	retrievalEngine   *retrieval.Engine
-	fastLLMProvider   llmProviderInterface
-	heavyLLMProvider  llmProviderInterface
+	fastLLMProvider   llm.LLMProvider
+	heavyLLMProvider  llm.LLMProvider
 	scheduler         scheduler.Service
 	notebookService   *notebook.Service
 	studyService      *study.StudyService

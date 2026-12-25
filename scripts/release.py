@@ -343,10 +343,50 @@ def main():
         sys.exit(1)
 
     # ----------------------------------------------------------
+    # Collect Release Assets (before creating/pushing git tags)
+    # ----------------------------------------------------------
+
+    bin_dir = Path("build") / "bin"
+    nsis_dir = Path("build") / "windows" / "nsis"
+    installer_dir = Path("build") / "windows" / "installer"
+
+    app_binary = bin_dir / "Studyloop.exe"
+    installer_candidates = [
+        bin_dir / "Studyloop-amd64-installer.exe",
+        bin_dir / "Studyloop-arm64-installer.exe",
+        nsis_dir / "Studyloop-installer.exe",
+        installer_dir / "Studyloop-installer.exe",
+    ]
+    installer_binary = next((p for p in installer_candidates if p.is_file()), None)
+
+    missing_required = []
+    if not app_binary.is_file():
+        missing_required.append(str(app_binary))
+    if installer_binary is None:
+        missing_required.append(
+            "NSIS installer (checked: " + ", ".join(str(p) for p in installer_candidates) + ")"
+        )
+
+    if missing_required:
+        print("Error: Required release artifacts are missing:", file=sys.stderr)
+        for item in missing_required:
+            print(f"  - {item}", file=sys.stderr)
+        print("Run 'python scripts/build.py' first before releasing.", file=sys.stderr)
+        sys.exit(1)
+
+    assets = [str(app_binary), str(installer_binary)]
+    for optional_name in ("studyloop-mcp.exe", "rag-assets.zip"):
+        optional_path = bin_dir / optional_name
+        if optional_path.is_file():
+            assets.append(str(optional_path))
+
+    for asset_path in assets:
+        print(f"Found release asset: {asset_path}")
+
+    # ----------------------------------------------------------
     # Create Local Tag (if missing)
     # ----------------------------------------------------------
 
-    head_commit = run_cmd(["git", "rev-parse", "HEAD"], capture=True).stdout.strip()
     local_tags = run_cmd(["git", "tag", "-l", tag_name], capture=True).stdout.strip()
     if not local_tags:
         print(f"Creating local tag {tag_name}...")
@@ -356,25 +396,6 @@ def main():
 
     print(f"Pushing tag {tag_name} to origin...")
     run_cmd(["git", "push", "origin", tag_name], check=False)
-
-    # ----------------------------------------------------------
-    # Collect Release Assets
-    # ----------------------------------------------------------
-
-    bin_dir = os.path.join("build", "bin")
-    asset_candidates = [
-        "Studyloop.exe",
-        "Studyloop-amd64-installer.exe",
-        "studyloop-mcp.exe",
-        "rag-assets.zip",
-    ]
-    assets = []
-    if os.path.exists(bin_dir):
-        for candidate in asset_candidates:
-            asset_path = os.path.join(bin_dir, candidate)
-            if os.path.isfile(asset_path):
-                assets.append(asset_path)
-                print(f"Found release asset: {asset_path}")
 
     # ----------------------------------------------------------
     # Create GitHub Release (gh creates & pushes tag automatically)

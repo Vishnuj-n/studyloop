@@ -24,6 +24,7 @@ tasks:
       - task: "{{.GOOS}}:build"
         vars:
           EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+          EXTRA_LDFLAGS: '{{.EXTRA_LDFLAGS}}'
 
   package:
     summary: Packages a production build of the application
@@ -31,6 +32,7 @@ tasks:
       - task: "{{.GOOS}}:package"
         vars:
           EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+          EXTRA_LDFLAGS: '{{.EXTRA_LDFLAGS}}'
 
   run:
     summary: Runs the application

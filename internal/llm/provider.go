@@ -59,6 +59,13 @@ type ModelLimits struct {
 	MaxOutputTokens int
 }
 
+// LLMProvider is the minimal interface satisfied by LLM provider implementations and test doubles.
+type LLMProvider interface {
+	GenerateAnswer(prompt string) (string, error)
+	ModelName() string
+	GetLimits() ModelLimits
+}
+
 // Config holds LLM provider configuration.
 type Config struct {
 	BaseURL   string

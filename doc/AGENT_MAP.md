@@ -85,20 +85,36 @@ internal/
     schema.go        # Table definitions
     study_queue_repo.go # Queue CRUD operations
 
-frontend/src/pages/
-  Dashboard.vue      # Task display + metrics
-  Reader.vue         # Reading module
-  Notes.vue          # Structured markdown notes & auto-notes settings
-  Quiz.vue           # Quiz module + milestone exam UI
-  Flashcards.vue     # Flashcard module
-  WrittenAssessment.vue # Written assessment (Examiner)
-  Socratic.vue       # Socratic tutor
-  SocraticRescue.vue # Concept rescue (2-strike Socratic prompt)
-  Rewards.vue        # Progression, loot boxes & Pet Sanctuary
-  Notebook.vue       # Notebook management + AI cleanup fallback
-  Onboarding.vue     # First-time setup
-  Settings.vue       # Provider config
+frontend/src/
+  pages/             # Legacy flat route views (see Frontend Feature Map)
+  components/        # Legacy flat shared + feature components
+  composables/       # Shared reactive state & hooks
+  services/          # API, auth, markdown, and importer clients
+  features/<name>/   # Convention for ALL new UI (pages, components, composables, specs)
 ```
+
+---
+
+## Frontend Feature Map
+
+Existing frontend files remain in `pages/`, `components/`, `composables/`, and `services/`. **Convention for new UI:** place any new feature-specific pages, components, composables, and `.spec.js` files under `frontend/src/features/<name>/` instead of growing the flat `components/` folder (leave existing files where they are unless actively refactoring).
+
+| Feature | Pages (`pages/`) | Components (`components/`) | Composables & Services (`composables/`, `services/`) |
+| --- | --- | --- | --- |
+| **Dashboard, Queue & Focus** | `Dashboard.vue` | `DashboardBanners.vue`, `FocusHeroCard.vue`, `ReviewHeroCard.vue`, `TaskCard.vue`, `TelemetryWidget.vue`, `StudyPaceModal.vue`, `PreviousSessionRecapModal.vue`, `StreakCalendar.vue`, `StreakFreezeModal.vue`, `ForecastChart.vue`, `PomodoroWidget.vue` | `calendarService.js`, `pomodoroApi.js` |
+| **Reader & Simplification** | `Reader.vue`, `Simplify.vue` | `MarkdownReader.vue`, `PdfViewer.vue`, `PdfPage.vue`, `YouTubeReader.vue`, `ReaderChat.vue`, `CompressionBadge.vue` | `useReaderBase.js`, `useReaderFocus.js`, `markdown.js` |
+| **Notes** | `Notes.vue` | `MilestoneNoteReviewModal.vue` | `useStudyNotes.js` |
+| **Flashcards** | `Flashcards.vue` | `FlashcardDeckManagerModal.vue`, `AnkiImportModal.vue` | — |
+| **Quiz & Assessment** | `Quiz.vue`, `QuizAnalysis.vue`, `WrittenAssessment.vue` | `MilestoneCelebrationModal.vue` | — |
+| **Socratic / Chat** | `Socratic.vue`, `SocraticRescue.vue` | — | `useChat.js` |
+| **Notebooks & Ingestion** | `Notebook.vue` | `NotebookCard.vue`, `NotebookUpload.vue`, `NotebookSyllabusModal.vue`, `NotebookTopicSelector.vue`, `NotebookCertificateModal.vue`, `AudioOverviewBar.vue`, `YoutubeImportModal.vue` | `useRAG.js`, `importerRegistry.js` |
+| **Rewards & Gamification** | `Rewards.vue` | `RewardsOverviewView.vue`, `RewardsShopModal.vue`, `RewardToast.vue`, `AchievementsView.vue`, `RankRoadmapView.vue`, `MysteryChestModal.vue`, `PetSanctuaryView.vue`, `PetAvatar.vue`, `FloatingPet.vue`, `icons/GamificationIcon.vue` | `usePet.js` |
+| **Settings & Prompt Studio** | `Settings.vue` | `SettingsAccount.vue`, `SettingsAIProvider.vue`, `SettingsDeveloperPanel.vue`, `SettingsExtensions.vue`, `SettingsProfileModal.vue`, `SettingsProfilesPanel.vue`, `SettingsPromptStudio.vue`, `SettingsQuizRescue.vue`, `SettingsRagModal.vue`, `SettingsRagRetrieval.vue`, `SettingsStudyBudget.vue`, `SettingsTextbooksPanel.vue`, `SettingsTheme.vue`, `SettingsToggle.vue`, `SettingsUpdate.vue`, `TimeRangeInput.vue` | `useSettings.js`, `useLLM.js` |
+| **Auth, Onboarding & Profiles** | `Onboarding.vue`, `ProfileSelect.vue` | `OnboardingCard.vue`, `ProfileSwitcher.vue`, `ProfileCommandPalette.vue`, `PrivacyNoticeModal.vue` | `useAuth.js`, `useProfiles.js`, `clerkAuth.js` |
+| **Extensions** | `Extensions.vue` | `ExtensionSetupModal.vue`, `ExtensionSetupToast.vue` | `useExtensions.js` |
+| **Shared UI / Shell** | — | `Sidebar.vue`, `StudyPageLayout.vue`, `BaseButton.vue`, `BaseIcon.vue`, `AppToast.vue`, `ConfirmModal.vue`, `ErrorMessage.vue`, `StatusBanner.vue`, `RateLimitBanner.vue`, `ReleaseNotesModal.vue` | `useDialog.js`, `useShortcuts.js`, `useToast.js`, `appApi.js` |
+
+*(Co-located `*.spec.js` unit tests sit alongside their respective `.vue` / `.js` files.)*
 
 ---
 
