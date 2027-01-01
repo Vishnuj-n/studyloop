@@ -39,9 +39,9 @@ func (s *StudyService) EvaluateFeynmanReflection(notebookID string, startPage, e
 		}
 	}
 
-	// Cap context length if very large
-	if len(contextText) > 6000 {
-		contextText = contextText[:6000] + "\n...(truncated context)..."
+	// Cap context length if very large (rune-safe so UTF-8 characters are never split)
+	if runes := []rune(contextText); len(runes) > 6000 {
+		contextText = string(runes[:6000]) + "\n...(truncated context)..."
 	}
 
 	prompt := fmt.Sprintf(`You are an expert tutor evaluating a student's open-ended conceptual reflection (Feynman technique) after a reading session.

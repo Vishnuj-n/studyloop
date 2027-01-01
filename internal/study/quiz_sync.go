@@ -852,6 +852,14 @@ func (s *StudyService) GenerateQuizSync(topicID string, chunkIDs []string, chunk
 
 	}
 
+	minRequired := userQuizCount
+	if minRequired > 3 {
+		minRequired = 3
+	}
+	if len(questions) < minRequired {
+		return models.QuizTaskPayload{}, fmt.Errorf("quiz generation returned too few valid questions (%d, minimum %d required)", len(questions), minRequired)
+	}
+
 
 
 	return models.QuizTaskPayload{Questions: questions, PassingScore: userPassingScore}, nil
@@ -1465,7 +1473,9 @@ func (s *StudyService) SubmitQuizAttemptWithReflection(taskID string, answers []
 
 	if strings.TrimSpace(reflectionText) != "" {
 		fb, fbErr := s.EvaluateFeynmanReflection(task.NotebookID, task.StartPage, task.EndPage, reflectionText)
-		if fbErr == nil && fb != nil {
+		if fbErr != nil {
+			utils.Warnf("[FEYNMAN_REFLECTION] skipping reflection feedback for task %s: %v", task.ID, fbErr)
+		} else if fb != nil {
 			reflectionFeedback = fb
 			if fbBytes, mErr := json.Marshal(fb); mErr == nil {
 				reflectionFeedbackJSON = string(fbBytes)

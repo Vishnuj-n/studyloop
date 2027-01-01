@@ -99,6 +99,32 @@ func TestGamificationRepo(t *testing.T) {
 		t.Fatalf("expected ErrFreezeInventoryFull, got %v", err)
 	}
 
+	// Claiming a STREAK_FREEZE loot box while at max capacity (2) converts to 100 coins and reports COINS
+	coinsBeforeConvertedBox := afterFreezeProf.Coins
+	freezeBox := models.PendingLootBox{
+		ID:           "box-freeze-cap",
+		TaskID:       "task-cap",
+		BoxTier:      "GOLD",
+		RewardType:   "STREAK_FREEZE",
+		RewardAmount: 1,
+	}
+	if err := repo.CreatePendingLootBox(freezeBox); err != nil {
+		t.Fatalf("CreatePendingLootBox for freeze cap failed: %v", err)
+	}
+	claimedFreezeBox, afterConvertedProf, err := repo.ClaimLootBox("box-freeze-cap")
+	if err != nil {
+		t.Fatalf("ClaimLootBox for freeze cap failed: %v", err)
+	}
+	if claimedFreezeBox.RewardType != "COINS" || claimedFreezeBox.RewardAmount != 100 {
+		t.Fatalf("expected converted payout COINS/100, got %s/%d", claimedFreezeBox.RewardType, claimedFreezeBox.RewardAmount)
+	}
+	if afterConvertedProf.Coins != coinsBeforeConvertedBox+100 {
+		t.Fatalf("expected coins %d after converted freeze box, got %d", coinsBeforeConvertedBox+100, afterConvertedProf.Coins)
+	}
+	if afterConvertedProf.StreakFreezesOwned != 2 {
+		t.Fatalf("expected streak freezes to remain capped at 2, got %d", afterConvertedProf.StreakFreezesOwned)
+	}
+
 	// Consume one freeze
 	consumedProf, err := repo.ConsumeStreakFreeze("2026-09-20")
 	if err != nil {
@@ -128,8 +154,8 @@ func TestGamificationRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UnlockCosmetic failed: %v", err)
 	}
-	if afterUnlockProf.Coins != 410-150-75 { // 410 - 150 - 75 = 185
-		t.Fatalf("expected coins 185, got %d", afterUnlockProf.Coins)
+	if afterUnlockProf.Coins != 410+100-150-75 { // 410 + 100 (converted freeze) - 150 - 75 = 285
+		t.Fatalf("expected coins 285, got %d", afterUnlockProf.Coins)
 	}
 
 	// 6b. Test UnlockCosmetic for companion pet skin (skin:dog:husky)

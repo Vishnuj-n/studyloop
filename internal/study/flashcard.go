@@ -94,11 +94,11 @@ func (s *StudyService) GenerateFSRSCardsForTopic(topicID, notebookID string, sta
 		return nil, nil, false, "", fmt.Errorf("failed to link topic to notebook: %w", err)
 	}
 
-	// Start cards in Review state (bypass learning phase) with initial 1-day (24h) offset
+	// Start cards in New state with an initial 1-day (24h) offset so FSRS calibrates difficulty on first review
 	initialState := models.FlashcardState{
-		StateCode:  2,   // 2 = Review state in models.go
-		Stability:  1.0, // Default initial stability for Review state
-		Difficulty: 5.0, // Default initial difficulty for Review state
+		StateCode:  0, // 0 = New state in models.go
+		Stability:  0.0,
+		Difficulty: 0.0,
 	}
 	now := time.Now().Unix()
 	dueAt := now + 24*60*60 // 1 day initial offset across all generated cards

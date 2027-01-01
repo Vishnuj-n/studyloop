@@ -271,6 +271,7 @@ func (s *StudyService) AskSocratic(notebookID string, topicID string, question s
 	// Check for active remedial task and retrieve failed questions payload ONLY on turn 1
 	// (when conversation history is empty), so subsequent turns are not polluted with redundant failure dumps.
 	var failedQuestionsSummary string
+	var ragQueryParts []string
 	if topicID != "" && len(conversationHistory) == 0 {
 		if payloadJSON, err := s.repo.GetActiveRemedialTaskPayloadByTopic(topicID); err == nil && payloadJSON != "" {
 			var payload struct {
@@ -282,6 +283,15 @@ func (s *StudyService) AskSocratic(notebookID string, topicID string, question s
 				sb.WriteString("The student failed these quiz questions recently. Focus guidance on these concepts:\n")
 				for _, q := range payload.FailedQuestions {
 					fmt.Fprintf(&sb, "- Q: %s | User answered: %s | Correct: %s\n", q.Prompt, q.UserAnswer, q.CorrectAnswer)
+					if p := strings.TrimSpace(q.Prompt); p != "" {
+						ragQueryParts = append(ragQueryParts, p)
+					}
+					if c := strings.TrimSpace(q.CorrectAnswer); c != "" {
+						ragQueryParts = append(ragQueryParts, c)
+					}
+					if u := strings.TrimSpace(q.UserAnswer); u != "" {
+						ragQueryParts = append(ragQueryParts, u)
+					}
 				}
 				sb.WriteString("\n")
 				failedQuestionsSummary = sb.String()
@@ -339,9 +349,15 @@ func (s *StudyService) AskSocratic(notebookID string, topicID string, question s
 		}
 	}
 
-	// 1. Semantic search for relevant chunks inside the notebook scope
+	// 1. Semantic search for relevant chunks inside the notebook scope.
+	// On turn 1 of Socratic Rescue, seed retrieval with the actual missed questions
+	// and answers rather than the boilerplate starter prompt.
 	const topK = 5
-	results, err := s.retrievalEngine.SemanticSearchNotebook(notebookID, topicID, question, topK)
+	ragQuery := question
+	if len(ragQueryParts) > 0 {
+		ragQuery = strings.Join(ragQueryParts, "\n")
+	}
+	results, err := s.retrievalEngine.SemanticSearchNotebook(notebookID, topicID, ragQuery, topK)
 	if err != nil {
 		return nil, fmt.Errorf("retrieval failed: %w", err)
 	}
@@ -454,9 +470,11 @@ func (s *StudyService) AskSocratic(notebookID string, topicID string, question s
 
 	contextText := strings.TrimSpace(strings.Join(newBlocks, "\n\n"))
 
-	// Ensure contextText label is omitted when empty
+	// Ensure contextText label is omitted when empty.
+	// Bypass the TutorDuck wrapper for rescue mode or explicit direct/detailed styles
+	// so its Socratic scaffolding directive does not override explicit instructions.
 	var socraticPrompt string
-	if s.promptService != nil {
+	if s.promptService != nil && failedQuestionsSummary == "" && tutorStyle == "socratic" {
 		contentParts := []string{}
 		if socraticInstructions != "" {
 			contentParts = append(contentParts, socraticInstructions)
