@@ -252,7 +252,17 @@ func TestSearchKnowledgeOmittedWhenRAGDisabled(t *testing.T) {
 	for _, tool := range res.Tools {
 		names[tool.Name] = true
 	}
-	for _, required := range []string{"get_study_status", "list_books", "list_tasks", "list_profiles", "get_study_logs"} {
+	for _, required := range []string{
+		"get_study_status",
+		"list_books",
+		"list_tasks",
+		"list_profiles",
+		"get_study_logs",
+		"get_due_flashcard_summary",
+		"update_study_schedule",
+		"update_book_priority",
+		"update_book_status",
+	} {
 		if !names[required] {
 			t.Fatalf("missing required tool %q in %v", required, names)
 		}
@@ -397,5 +407,227 @@ func TestGetStudyStatusDueFlashcardsMatchesSharedSummary(t *testing.T) {
 	}
 	if statusB.DueFlashcards != 4 {
 		t.Fatalf("expected prof-b due_flashcards=4, got %d", statusB.DueFlashcards)
+	}
+}
+
+func TestGetDueFlashcardSummary(t *testing.T) {
+	repo := newTestRepo(t)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	if _, err := repo.ExecForTest(`INSERT INTO study_profiles (id, name, deadline_at) VALUES ('prof-1', 'Default', ?)`, now.AddDate(0, 1, 0).Unix()); err != nil {
+		t.Fatalf("insert profile: %v", err)
+	}
+	if _, err := repo.ExecForTest(`UPDATE user_settings SET active_profile_id = 'prof-1' WHERE id = 1`); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	for _, top := range []string{"top-1", "top-2"} {
+		if _, err := repo.ExecForTest(`INSERT INTO topics (id, title, start_page, end_page) VALUES (?, ?, 1, 10)`, top, top); err != nil {
+			t.Fatalf("insert topic %s: %v", top, err)
+		}
+	}
+	if err := repo.CreateNotebook("nb-1", "Algorithms", "/tmp/algo.pdf", "pdf", "top-1", "hash1", 100, "prof-1"); err != nil {
+		t.Fatalf("CreateNotebook nb-1: %v", err)
+	}
+	if err := repo.CreateNotebook("nb-2", "Biology", "/tmp/bio.pdf", "pdf", "top-2", "hash2", 100, "prof-1"); err != nil {
+		t.Fatalf("CreateNotebook nb-2: %v", err)
+	}
+
+	// nb-1: 1 due card; nb-2: 2 due cards + 1 suspended card.
+	for _, tc := range []struct {
+		id        string
+		topicID   string
+		due       int64
+		suspended int
+	}{
+		{"c-1", "top-1", now.Unix() - 60, 0},
+		{"c-2", "top-2", now.Unix() - 60, 0},
+		{"c-3", "top-2", now.Unix() - 120, 0},
+		{"c-4", "top-2", now.Unix() - 60, 1},
+	} {
+		if _, err := repo.ExecForTest(`
+			INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+			VALUES (?, ?, ?, 'SECRET_ANSWER', ?, ?, '{"state_code":2,"stability":1,"difficulty":5}')
+		`, tc.id, tc.topicID, "SECRET_PROMPT_"+tc.id, tc.due, tc.suspended); err != nil {
+			t.Fatalf("insert card %s: %v", tc.id, err)
+		}
+	}
+
+	deps := &serverDeps{repo: repo, nowFunc: func() time.Time { return now }}
+	_, out, err := deps.handleGetDueFlashcardSummary(context.Background(), nil, DueFlashcardSummaryInput{})
+	if err != nil {
+		t.Fatalf("handleGetDueFlashcardSummary: %v", err)
+	}
+	if out.TotalDue != 3 || out.UnlinkedDue != 3 || out.InSessionPending != 0 {
+		t.Fatalf("unexpected totals: %+v", out)
+	}
+	if len(out.Decks) != 2 || out.Decks[0].NotebookID != "nb-2" || out.Decks[0].DueCards != 2 || out.Decks[0].SuspendedCards != 1 {
+		t.Fatalf("unexpected deck ordering/counts: %+v", out.Decks)
+	}
+	if out.Decks[1].NotebookID != "nb-1" || out.Decks[1].DueCards != 1 {
+		t.Fatalf("unexpected second deck: %+v", out.Decks[1])
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "SECRET_PROMPT") || strings.Contains(string(raw), "SECRET_ANSWER") {
+		t.Fatalf("card contents must not be returned in get_due_flashcard_summary")
+	}
+}
+
+func TestUpdateStudySchedule(t *testing.T) {
+	repo := newTestRepo(t)
+	if _, err := repo.ExecForTest(`UPDATE user_settings SET cloud_api_token = 'keep-me-secret' WHERE id = 1`); err != nil {
+		t.Fatalf("seed token: %v", err)
+	}
+
+	deps := &serverDeps{repo: repo}
+
+	// Empty input fails fast.
+	if _, _, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{}); err == nil {
+		t.Fatalf("expected error for empty update")
+	}
+
+	// Multi-slot update + reminders toggle + daily targets.
+	remOff := false
+	words := 4000
+	maxFC := 25
+	_, out, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{
+		Slots: []StudyScheduleSlot{
+			{Name: "Morning", Start: "07:30", End: "08:30"},
+			{Name: "Evening", Start: "20:00", End: "21:30"},
+		},
+		RemindersEnabled:        &remOff,
+		TargetSessionWords:      &words,
+		MaxFlashcardsPerSession: &maxFC,
+	})
+	if err != nil {
+		t.Fatalf("multi-slot update failed: %v", err)
+	}
+	if out.ScheduleAndGoals.StudyStartTime != "07:30" || out.ScheduleAndGoals.StudyEndTime != "08:30" {
+		t.Fatalf("unexpected start/end: %+v", out.ScheduleAndGoals)
+	}
+	if out.ScheduleAndGoals.RemindersEnabled {
+		t.Fatalf("expected reminders_enabled=false")
+	}
+	if out.ScheduleAndGoals.TargetSessionWords != 4000 || out.ScheduleAndGoals.MaxFlashcardsPerSession != 25 {
+		t.Fatalf("unexpected targets: %+v", out.ScheduleAndGoals)
+	}
+
+	// Secret token must be preserved.
+	saved, err := repo.GetUserSettings()
+	if err != nil {
+		t.Fatalf("GetUserSettings: %v", err)
+	}
+	if saved.CloudAPIToken != "keep-me-secret" {
+		t.Fatalf("cloud_api_token was clobbered: %q", saved.CloudAPIToken)
+	}
+
+	// Legacy start/end update must fail when multiple slots exist.
+	start := "09:00"
+	if _, _, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{StudyStartTime: &start}); err == nil {
+		t.Fatalf("expected error when using legacy start/end with multiple slots")
+	}
+
+	// Replace with single slot, then legacy update succeeds and syncs study_slots_json.
+	_, _, err = deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{
+		Slots: []StudyScheduleSlot{{Name: "Focus", Start: "09:00", End: "10:00"}},
+	})
+	if err != nil {
+		t.Fatalf("single-slot replace failed: %v", err)
+	}
+	newEnd := "11:00"
+	_, legacyOut, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{
+		StudyEndTime: &newEnd,
+	})
+	if err != nil {
+		t.Fatalf("legacy single-slot update failed: %v", err)
+	}
+	if legacyOut.ScheduleAndGoals.StudyStartTime != "09:00" || legacyOut.ScheduleAndGoals.StudyEndTime != "11:00" {
+		t.Fatalf("unexpected legacy sync: %+v", legacyOut.ScheduleAndGoals)
+	}
+	if !strings.Contains(legacyOut.ScheduleAndGoals.StudySlotsJSON, `"Focus"`) || !strings.Contains(legacyOut.ScheduleAndGoals.StudySlotsJSON, `"11:00"`) {
+		t.Fatalf("expected study_slots_json synced with Focus/11:00, got %s", legacyOut.ScheduleAndGoals.StudySlotsJSON)
+	}
+
+	// Validation errors.
+	badTime := "25:00"
+	if _, _, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{StudyStartTime: &badTime}); err == nil {
+		t.Fatalf("expected error for invalid HH:MM")
+	}
+	if _, _, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{
+		Slots: []StudyScheduleSlot{},
+	}); err == nil {
+		t.Fatalf("expected error for empty slots")
+	}
+	if _, _, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{
+		Slots: []StudyScheduleSlot{{Start: "10:00", End: "10:00"}},
+	}); err == nil {
+		t.Fatalf("expected error when start == end")
+	}
+	if _, _, err := deps.handleUpdateStudySchedule(context.Background(), nil, UpdateStudyScheduleInput{
+		Slots:          []StudyScheduleSlot{{Start: "10:00", End: "11:00"}},
+		StudyStartTime: &start,
+	}); err == nil {
+		t.Fatalf("expected error when both slots and study_start_time are provided")
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "keep-me-secret") {
+		t.Fatalf("secret token leaked in update_study_schedule output!")
+	}
+}
+
+func TestUpdateBookPriorityAndStatus(t *testing.T) {
+	repo := newTestRepo(t)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	if _, err := repo.ExecForTest(`INSERT INTO study_profiles (id, name, deadline_at) VALUES ('prof-1', 'Default', ?)`, now.AddDate(0, 1, 0).Unix()); err != nil {
+		t.Fatalf("insert profile: %v", err)
+	}
+	if _, err := repo.ExecForTest(`INSERT INTO topics (id, title, start_page, end_page) VALUES ('top-1', 'Ch 1', 1, 10)`); err != nil {
+		t.Fatalf("insert topic: %v", err)
+	}
+	if err := repo.CreateNotebook("nb-1", "Book One", "/tmp/b1.pdf", "pdf", "top-1", "h1", 50, "prof-1"); err != nil {
+		t.Fatalf("CreateNotebook: %v", err)
+	}
+
+	deps := &serverDeps{repo: repo}
+
+	// Priority validation & update.
+	if _, _, err := deps.handleUpdateBookPriority(context.Background(), nil, UpdateBookPriorityInput{NotebookID: "nb-1", Priority: 0}); err == nil {
+		t.Fatalf("expected error for priority=0")
+	}
+	if _, _, err := deps.handleUpdateBookPriority(context.Background(), nil, UpdateBookPriorityInput{NotebookID: "nb-1", Priority: 11}); err == nil {
+		t.Fatalf("expected error for priority=11")
+	}
+	if _, _, err := deps.handleUpdateBookPriority(context.Background(), nil, UpdateBookPriorityInput{NotebookID: "missing", Priority: 5}); err == nil {
+		t.Fatalf("expected error for missing notebook")
+	}
+	pOut, _, err := func() (UpdateBookPriorityOutput, *mcp.CallToolResult, error) {
+		res, o, e := deps.handleUpdateBookPriority(context.Background(), nil, UpdateBookPriorityInput{NotebookID: "nb-1", Priority: 9})
+		return o, res, e
+	}()
+	if err != nil {
+		t.Fatalf("handleUpdateBookPriority: %v", err)
+	}
+	if pOut.Priority != 9 || pOut.NotebookID != "nb-1" {
+		t.Fatalf("unexpected priority output: %+v", pOut)
+	}
+
+	// Status validation & update.
+	if _, _, err := deps.handleUpdateBookStatus(context.Background(), nil, UpdateBookStatusInput{NotebookID: "nb-1", StudyStatus: "paused"}); err == nil {
+		t.Fatalf("expected error for invalid study_status")
+	}
+	_, sOut, err := deps.handleUpdateBookStatus(context.Background(), nil, UpdateBookStatusInput{NotebookID: "nb-1", StudyStatus: "active"})
+	if err != nil {
+		t.Fatalf("handleUpdateBookStatus active: %v", err)
+	}
+	if sOut.StudyStatus != "active" {
+		t.Fatalf("expected active, got %q", sOut.StudyStatus)
+	}
+
+	_, books, err := deps.handleListBooks(context.Background(), nil, ListBooksInput{})
+	if err != nil {
+		t.Fatalf("handleListBooks: %v", err)
+	}
+	if books.Count != 1 || books.Books[0].Priority != 9 || books.Books[0].StudyStatus != "active" {
+		t.Fatalf("persisted book state mismatch: %+v", books.Books)
 	}
 }

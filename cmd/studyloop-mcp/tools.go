@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,6 +63,30 @@ func registerTools(s *mcp.Server, deps *serverDeps) {
 		Description:  "Get recent reading task history (with detected page-range anomalies) and recent quiz attempt scores, optionally filtered by notebook_id, days, or since.",
 		OutputSchema: portableOutputSchema[GetStudyLogsOutput](),
 	}, deps.handleGetStudyLogs)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:         "get_due_flashcard_summary",
+		Description:  "Get exact due flashcard totals (unlinked due, in-session pending, total due) plus a compact per-book/deck breakdown without card contents.",
+		OutputSchema: portableOutputSchema[DueFlashcardSummaryOutput](),
+	}, deps.handleGetDueFlashcardSummary)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:         "update_study_schedule",
+		Description:  "Update daily study schedule slots (or single start/end times), reminders_enabled (OS notifications), and optional daily targets while preserving all unrelated settings.",
+		OutputSchema: portableOutputSchema[UpdateStudyScheduleOutput](),
+	}, deps.handleUpdateStudySchedule)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:         "update_book_priority",
+		Description:  "Update a notebook/book's queue priority (1-10, higher = prioritized earlier in the deterministic study queue).",
+		OutputSchema: portableOutputSchema[UpdateBookPriorityOutput](),
+	}, deps.handleUpdateBookPriority)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:         "update_book_status",
+		Description:  "Update a notebook/book's study_status ('active', 'dormant', or 'completed'). Activating enforces the configured max_active_notebooks limit.",
+		OutputSchema: portableOutputSchema[UpdateBookStatusOutput](),
+	}, deps.handleUpdateBookStatus)
 
 	// Only expose RAG search when RAG is enabled and actually ready.
 	if deps.ragAvailable && deps.engine != nil {
@@ -163,6 +190,7 @@ type ScheduleGoalsSummary struct {
 	StudyStartTime          string `json:"study_start_time"`
 	StudyEndTime            string `json:"study_end_time"`
 	StudySlotsJSON          string `json:"study_slots_json"`
+	RemindersEnabled        bool   `json:"reminders_enabled"`
 	TargetSessionWords      int    `json:"target_session_words"`
 	MaxFlashcardsPerSession int    `json:"max_flashcards_per_session"`
 	MaxActiveNotebooks      int    `json:"max_active_notebooks"`
@@ -207,6 +235,7 @@ func (d *serverDeps) handleGetStudyStatus(_ context.Context, _ *mcp.CallToolRequ
 		StudyStartTime:          settings.StudyStartTime,
 		StudyEndTime:            settings.StudyEndTime,
 		StudySlotsJSON:          settings.StudySlotsJSON,
+		RemindersEnabled:        settings.RemindersEnabled,
 		TargetSessionWords:      settings.TargetSessionWords,
 		MaxFlashcardsPerSession: settings.MaxFlashcardsPerSession,
 		MaxActiveNotebooks:      settings.MaxActiveNotebooks,
@@ -699,6 +728,308 @@ func (d *serverDeps) handleSearchKnowledge(_ context.Context, _ *mcp.CallToolReq
 		})
 	}
 	return nil, SearchKnowledgeOutput{Count: len(out), Results: out}, nil
+}
+
+// --- get_due_flashcard_summary ---
+
+type DueFlashcardSummaryInput struct {
+	ProfileID string `json:"profile_id,omitempty" jsonschema:"Optional profile ID. Defaults to the active profile in user_settings."`
+}
+
+type DeckDueSummary struct {
+	NotebookID     string `json:"notebook_id,omitempty"`
+	NotebookTitle  string `json:"notebook_title"`
+	TotalCards     int    `json:"total_cards"`
+	DueCards       int    `json:"due_cards"`
+	SuspendedCards int    `json:"suspended_cards"`
+	IsAllSuspended bool   `json:"is_all_suspended"`
+}
+
+type DueFlashcardSummaryOutput struct {
+	ProfileID        string           `json:"profile_id,omitempty"`
+	UnlinkedDue      int              `json:"unlinked_due"`
+	InSessionPending int              `json:"in_session_pending"`
+	TotalDue         int              `json:"total_due"`
+	Decks            []DeckDueSummary `json:"decks"`
+}
+
+func (d *serverDeps) handleGetDueFlashcardSummary(_ context.Context, _ *mcp.CallToolRequest, input DueFlashcardSummaryInput) (*mcp.CallToolResult, DueFlashcardSummaryOutput, error) {
+	settings, err := d.repo.GetUserSettings()
+	if err != nil {
+		return nil, DueFlashcardSummaryOutput{}, fmt.Errorf("failed to load user settings: %w", err)
+	}
+
+	profileID := strings.TrimSpace(input.ProfileID)
+	if profileID == "" {
+		profileID = strings.TrimSpace(settings.ActiveProfileID)
+	}
+
+	dueCutoff := db.LocalEndOfDayUnix(d.now())
+	dueSummary, err := d.repo.GetDueFlashcardSummaryForProfile(profileID, dueCutoff)
+	if err != nil {
+		return nil, DueFlashcardSummaryOutput{}, fmt.Errorf("failed to query due flashcards: %w", err)
+	}
+
+	overview, err := d.repo.GetAllFlashcardsDeckOverview(profileID)
+	if err != nil {
+		return nil, DueFlashcardSummaryOutput{}, fmt.Errorf("failed to load flashcard deck overview: %w", err)
+	}
+
+	decks := make([]DeckDueSummary, 0, len(overview.Notebooks))
+	for _, nb := range overview.Notebooks {
+		decks = append(decks, DeckDueSummary{
+			NotebookID:     nb.NotebookID,
+			NotebookTitle:  nb.NotebookTitle,
+			TotalCards:     nb.TotalCards,
+			DueCards:       nb.DueCards,
+			SuspendedCards: nb.SuspendedCards,
+			IsAllSuspended: nb.IsAllSuspended,
+		})
+	}
+	sort.SliceStable(decks, func(i, j int) bool {
+		if decks[i].DueCards != decks[j].DueCards {
+			return decks[i].DueCards > decks[j].DueCards
+		}
+		return decks[i].NotebookTitle < decks[j].NotebookTitle
+	})
+
+	return nil, DueFlashcardSummaryOutput{
+		ProfileID:        profileID,
+		UnlinkedDue:      dueSummary.UnlinkedDue,
+		InSessionPending: dueSummary.InSessionPending,
+		TotalDue:         dueSummary.TotalDue,
+		Decks:            decks,
+	}, nil
+}
+
+// --- update_study_schedule ---
+
+type StudyScheduleSlot struct {
+	Name  string `json:"name,omitempty" jsonschema:"Optional label for this study window (e.g. 'Morning Session')."`
+	Start string `json:"start" jsonschema:"Start time in 24-hour HH:MM format (e.g. '07:30')."`
+	End   string `json:"end" jsonschema:"End time in 24-hour HH:MM format (e.g. '09:00'). May be earlier than start for overnight windows."`
+}
+
+type UpdateStudyScheduleInput struct {
+	Slots                   []StudyScheduleSlot `json:"slots,omitempty" jsonschema:"Full replacement list of daily study windows. Mutually exclusive with study_start_time/study_end_time."`
+	StudyStartTime          *string             `json:"study_start_time,omitempty" jsonschema:"Legacy single-slot start time (24-hour HH:MM). Only valid when at most one slot is configured."`
+	StudyEndTime            *string             `json:"study_end_time,omitempty" jsonschema:"Legacy single-slot end time (24-hour HH:MM). Only valid when at most one slot is configured."`
+	RemindersEnabled        *bool               `json:"reminders_enabled,omitempty" jsonschema:"Enable or disable OS-level study schedule notifications."`
+	TargetSessionWords      *int                `json:"target_session_words,omitempty" jsonschema:"Optional daily/session reading word target (must be > 0)."`
+	MaxFlashcardsPerSession *int                `json:"max_flashcards_per_session,omitempty" jsonschema:"Optional max flashcards per review session (must be > 0)."`
+}
+
+type UpdateStudyScheduleOutput struct {
+	ScheduleAndGoals ScheduleGoalsSummary `json:"schedule_and_goals"`
+	Note             string               `json:"note"`
+}
+
+func (d *serverDeps) handleUpdateStudySchedule(_ context.Context, _ *mcp.CallToolRequest, input UpdateStudyScheduleInput) (*mcp.CallToolResult, UpdateStudyScheduleOutput, error) {
+	hasSlots := input.Slots != nil
+	hasLegacy := input.StudyStartTime != nil || input.StudyEndTime != nil
+	if !hasSlots && !hasLegacy && input.RemindersEnabled == nil && input.TargetSessionWords == nil && input.MaxFlashcardsPerSession == nil {
+		return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("at least one schedule field must be provided")
+	}
+	if hasSlots && hasLegacy {
+		return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("specify either slots or study_start_time/study_end_time, not both")
+	}
+
+	settings, err := d.repo.GetUserSettings()
+	if err != nil {
+		return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("failed to load user settings: %w", err)
+	}
+
+	if hasSlots {
+		if len(input.Slots) == 0 {
+			return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("slots must contain at least one study window")
+		}
+		cleaned := make([]StudyScheduleSlot, 0, len(input.Slots))
+		for i, slot := range input.Slots {
+			start, err := validateHHMM(slot.Start)
+			if err != nil {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("slots[%d].start: %w", i, err)
+			}
+			end, err := validateHHMM(slot.End)
+			if err != nil {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("slots[%d].end: %w", i, err)
+			}
+			if start == end {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("slots[%d]: start and end time cannot be equal (%s)", i, start)
+			}
+			cleaned = append(cleaned, StudyScheduleSlot{
+				Name:  strings.TrimSpace(slot.Name),
+				Start: start,
+				End:   end,
+			})
+		}
+		encoded, err := json.Marshal(cleaned)
+		if err != nil {
+			return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("failed to encode slots: %w", err)
+		}
+		settings.StudySlotsJSON = string(encoded)
+		settings.StudyStartTime = cleaned[0].Start
+		settings.StudyEndTime = cleaned[0].End
+	} else if hasLegacy {
+		var existingSlots []StudyScheduleSlot
+		if trimmed := strings.TrimSpace(settings.StudySlotsJSON); trimmed != "" && trimmed != "[]" {
+			if err := json.Unmarshal([]byte(trimmed), &existingSlots); err != nil {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("existing study_slots_json is invalid; pass slots to replace it: %w", err)
+			}
+			if len(existingSlots) > 1 {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("multiple study slots are configured (%d); pass slots instead of study_start_time/study_end_time", len(existingSlots))
+			}
+		}
+
+		start := settings.StudyStartTime
+		if input.StudyStartTime != nil {
+			start, err = validateHHMM(*input.StudyStartTime)
+			if err != nil {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("study_start_time: %w", err)
+			}
+		}
+		end := settings.StudyEndTime
+		if input.StudyEndTime != nil {
+			end, err = validateHHMM(*input.StudyEndTime)
+			if err != nil {
+				return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("study_end_time: %w", err)
+			}
+		}
+		if start == end {
+			return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("study_start_time and study_end_time cannot be equal (%s)", start)
+		}
+
+		slotName := ""
+		if len(existingSlots) == 1 {
+			slotName = strings.TrimSpace(existingSlots[0].Name)
+		}
+		encoded, err := json.Marshal([]StudyScheduleSlot{{Name: slotName, Start: start, End: end}})
+		if err != nil {
+			return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("failed to encode schedule slot: %w", err)
+		}
+		settings.StudyStartTime = start
+		settings.StudyEndTime = end
+		settings.StudySlotsJSON = string(encoded)
+	}
+
+	if input.RemindersEnabled != nil {
+		settings.RemindersEnabled = *input.RemindersEnabled
+	}
+	if input.TargetSessionWords != nil {
+		if *input.TargetSessionWords <= 0 {
+			return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("target_session_words must be > 0")
+		}
+		settings.TargetSessionWords = *input.TargetSessionWords
+	}
+	if input.MaxFlashcardsPerSession != nil {
+		if *input.MaxFlashcardsPerSession <= 0 {
+			return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("max_flashcards_per_session must be > 0")
+		}
+		settings.MaxFlashcardsPerSession = *input.MaxFlashcardsPerSession
+	}
+
+	if err := d.repo.UpdateUserSettings(*settings); err != nil {
+		return nil, UpdateStudyScheduleOutput{}, fmt.Errorf("failed to save study schedule: %w", err)
+	}
+
+	return nil, UpdateStudyScheduleOutput{
+		ScheduleAndGoals: ScheduleGoalsSummary{
+			StudyStartTime:          settings.StudyStartTime,
+			StudyEndTime:            settings.StudyEndTime,
+			StudySlotsJSON:          settings.StudySlotsJSON,
+			RemindersEnabled:        settings.RemindersEnabled,
+			TargetSessionWords:      settings.TargetSessionWords,
+			MaxFlashcardsPerSession: settings.MaxFlashcardsPerSession,
+			MaxActiveNotebooks:      settings.MaxActiveNotebooks,
+			RAGEnabled:              settings.RAGEnabled,
+			RAGSearchAvailable:      d.ragAvailable && d.engine != nil,
+		},
+		Note: "Saved to SQLite. If the Studyloop desktop app is currently open, refresh Settings or restart it to reschedule OS notification timers.",
+	}, nil
+}
+
+func validateHHMM(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if len(s) != 5 || s[2] != ':' {
+		return "", fmt.Errorf("invalid time %q: expected 24-hour HH:MM", raw)
+	}
+	hour, err := strconv.Atoi(s[:2])
+	if err != nil || hour < 0 || hour > 23 {
+		return "", fmt.Errorf("invalid hour in time %q: expected 00-23", raw)
+	}
+	min, err := strconv.Atoi(s[3:])
+	if err != nil || min < 0 || min > 59 {
+		return "", fmt.Errorf("invalid minute in time %q: expected 00-59", raw)
+	}
+	return fmt.Sprintf("%02d:%02d", hour, min), nil
+}
+
+// --- update_book_priority ---
+
+type UpdateBookPriorityInput struct {
+	NotebookID string `json:"notebook_id" jsonschema:"Notebook/book ID to update."`
+	Priority   int    `json:"priority" jsonschema:"Queue priority level from 1 (lowest) to 10 (highest)."`
+}
+
+type UpdateBookPriorityOutput struct {
+	NotebookID string `json:"notebook_id"`
+	Priority   int    `json:"priority"`
+}
+
+func (d *serverDeps) handleUpdateBookPriority(_ context.Context, _ *mcp.CallToolRequest, input UpdateBookPriorityInput) (*mcp.CallToolResult, UpdateBookPriorityOutput, error) {
+	notebookID := strings.TrimSpace(input.NotebookID)
+	if notebookID == "" {
+		return nil, UpdateBookPriorityOutput{}, fmt.Errorf("notebook_id is required")
+	}
+	if input.Priority < 1 || input.Priority > 10 {
+		return nil, UpdateBookPriorityOutput{}, fmt.Errorf("priority must be between 1 and 10, got %d", input.Priority)
+	}
+
+	if err := d.repo.UpdateNotebookPriority(notebookID, input.Priority); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, UpdateBookPriorityOutput{}, fmt.Errorf("notebook %q not found", notebookID)
+		}
+		return nil, UpdateBookPriorityOutput{}, fmt.Errorf("failed to update notebook priority: %w", err)
+	}
+
+	return nil, UpdateBookPriorityOutput{
+		NotebookID: notebookID,
+		Priority:   input.Priority,
+	}, nil
+}
+
+// --- update_book_status ---
+
+type UpdateBookStatusInput struct {
+	NotebookID  string `json:"notebook_id" jsonschema:"Notebook/book ID to update."`
+	StudyStatus string `json:"study_status" jsonschema:"Target study status: 'active', 'dormant', or 'completed'."`
+}
+
+type UpdateBookStatusOutput struct {
+	NotebookID  string `json:"notebook_id"`
+	StudyStatus string `json:"study_status"`
+}
+
+func (d *serverDeps) handleUpdateBookStatus(_ context.Context, _ *mcp.CallToolRequest, input UpdateBookStatusInput) (*mcp.CallToolResult, UpdateBookStatusOutput, error) {
+	notebookID := strings.TrimSpace(input.NotebookID)
+	if notebookID == "" {
+		return nil, UpdateBookStatusOutput{}, fmt.Errorf("notebook_id is required")
+	}
+	status := strings.ToLower(strings.TrimSpace(input.StudyStatus))
+	if status != "active" && status != "dormant" && status != "completed" {
+		return nil, UpdateBookStatusOutput{}, fmt.Errorf("invalid study_status %q: must be 'active', 'dormant', or 'completed'", input.StudyStatus)
+	}
+
+	if err := d.repo.UpdateNotebookStudyStatus(notebookID, status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, UpdateBookStatusOutput{}, fmt.Errorf("notebook %q not found", notebookID)
+		}
+		return nil, UpdateBookStatusOutput{}, fmt.Errorf("failed to update notebook study status: %w", err)
+	}
+
+	return nil, UpdateBookStatusOutput{
+		NotebookID:  notebookID,
+		StudyStatus: status,
+	}, nil
 }
 
 // computeCurrentStreak calculates consecutive active (or frozen) calendar days ending today or yesterday.
