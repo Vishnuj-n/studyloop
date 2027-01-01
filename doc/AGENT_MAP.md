@@ -105,7 +105,7 @@ Existing frontend files remain in `pages/`, `components/`, `composables/`, and `
 | **Reader & Simplification** | `Reader.vue`, `Simplify.vue` | `MarkdownReader.vue`, `PdfViewer.vue`, `PdfPage.vue`, `YouTubeReader.vue`, `ReaderChat.vue`, `CompressionBadge.vue` | `useReaderBase.js`, `useReaderFocus.js`, `markdown.js` |
 | **Notes** | `Notes.vue` | `MilestoneNoteReviewModal.vue` | `useStudyNotes.js` |
 | **Flashcards** | `Flashcards.vue` | `FlashcardDeckManagerModal.vue`, `AnkiImportModal.vue` | — |
-| **Quiz & Assessment** | `Quiz.vue`, `QuizAnalysis.vue`, `WrittenAssessment.vue` | `MilestoneCelebrationModal.vue` | — |
+| **Quiz & Assessment** | `Quiz.vue`, `WrittenAssessment.vue` | `MilestoneCelebrationModal.vue`, `QuizRemediationPanel.vue` | — |
 | **Socratic / Chat** | `Socratic.vue`, `SocraticRescue.vue` | — | `useChat.js` |
 | **Notebooks & Ingestion** | `Notebook.vue` | `NotebookCard.vue`, `NotebookUpload.vue`, `NotebookSyllabusModal.vue`, `NotebookTopicSelector.vue`, `NotebookCertificateModal.vue`, `AudioOverviewBar.vue`, `YoutubeImportModal.vue` | `useRAG.js`, `importerRegistry.js` |
 | **Rewards & Gamification** | `Rewards.vue` | `RewardsOverviewView.vue`, `RewardsShopModal.vue`, `RewardToast.vue`, `AchievementsView.vue`, `RankRoadmapView.vue`, `MysteryChestModal.vue`, `PetSanctuaryView.vue`, `PetAvatar.vue`, `FloatingPet.vue`, `icons/GamificationIcon.vue` | `usePet.js` |

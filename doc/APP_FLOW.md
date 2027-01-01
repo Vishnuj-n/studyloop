@@ -52,8 +52,6 @@ PENDING → ACTIVE → COMPLETED
         SKIPPED / FAILED
 ```
 
-Crash recovery: ACTIVE tasks > 30 min revert to PENDING on startup.
-
 ---
 
 ## 2. Ingestion Pipeline
@@ -121,6 +119,8 @@ QUIZ → COMPLETED → Skip REREAD, insert SOCRATIC_REMEDIAL directly
 ```
 
 User can complete or skip REREAD. No forced loops.
+
+**Post-quiz remediation UI:** Missed questions, on-demand AI Root-Cause Diagnosis, Socratic Tutor/Prompt & Reader links, and real multi-chapter accuracy bars render inline inside `Quiz.vue` via `QuizRemediationPanel.vue` (there is no separate `/quiz-analysis` route).
 
 ---
 

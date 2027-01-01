@@ -416,6 +416,12 @@ Singleton table for global preferences.
 | `synced` | BOOLEAN DEFAULT 0 | Cloud telemetry sync status flag |
 | `created_at` | TIMESTAMP DEFAULT CURRENT_TIMESTAMP | Record creation time |
 
+**Indexes**
+
+```sql
+CREATE INDEX idx_analytics_events_synced ON analytics_events(synced);
+```
+
 ### `llm_settings`
 
 LLM provider config per performance tier.
@@ -433,12 +439,14 @@ LLM provider config per performance tier.
 | `has_api_key` | BOOLEAN DEFAULT 0 | Whether API key configured |
 | `updated_at` | TIMESTAMP DEFAULT CURRENT_TIMESTAMP | Last update time |
 
-**Bootstrap:** Two rows inserted on initial schema creation:
+**Bootstrap:** Two rows inserted on initial schema creation (with `max_input_tokens=4000, max_output_tokens=2500`; legacy rows with `max_output_tokens=1000` are migrated to `2500` in `internal/db/migrations.go`):
 
 ```
-('fast',  'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 60000, 'keyring', 0)
-('heavy', 'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 90000, 'keyring', 0)
+('fast',  'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 60000, 4000, 2500, 'keyring', 0)
+('heavy', 'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 90000, 4000, 2500, 'keyring', 0)
 ```
+
+> **Note:** In `internal/db/settings_repo.go`, `defaultLLMTier()` and `normalizeLLMTierSettings()` currently still default missing/zero `MaxOutputTokens` to `1000` (diverging from the SQLite schema/migration default of `2500`).
 
 ### `custom_task_prompts`
 

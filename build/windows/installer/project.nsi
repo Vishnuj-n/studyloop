@@ -49,6 +49,7 @@ VIAddVersionKey "ProductName"     "${INFO_PRODUCTNAME}"
 ManifestDPIAware true
 
 !include "MUI.nsh"
+!include "LogicLib.nsh"
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
@@ -75,6 +76,14 @@ OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the inst
 InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}" # Default installing folder ($PROGRAMFILES is Program Files folder).
 ShowInstDetails show # This will always show the installation details.
 
+!macro StopStudyloopMCP
+    ${If} ${FileExists} "$INSTDIR\bin\studyloop-mcp.exe"
+        DetailPrint "Stopping running studyloop-mcp.exe from $INSTDIR\bin..."
+        nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$target = [System.IO.Path]::GetFullPath(\"$INSTDIR\bin\studyloop-mcp.exe\"); Get-Process -Name studyloop-mcp -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and ([System.IO.Path]::GetFullPath($$_.Path) -ieq $$target) } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue; try { $$_.WaitForExit(3000) | Out-Null } catch {} }"'
+        Pop $0
+    ${EndIf}
+!macroend
+
 Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
@@ -90,6 +99,7 @@ Section
 
     # Package uv and MCP server binaries
     SetOutPath "$INSTDIR\bin"
+    !insertmacro StopStudyloopMCP
     File "..\..\bin\uv.exe"
     File "..\..\bin\studyloop-mcp.exe"
 
@@ -113,6 +123,7 @@ Section "uninstall"
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 
+    !insertmacro StopStudyloopMCP
     RMDir /r $INSTDIR
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"

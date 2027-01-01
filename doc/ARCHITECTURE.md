@@ -377,11 +377,6 @@ ACTIVE → SKIPPED (on user bypass)
 ACTIVE → FAILED (on quiz generation error)
 ```
 
-**Crash Recovery:**
-- ACTIVE tasks older than 30-minute timeout revert to PENDING on startup
-- Ensures restart-safe queue recovery
-- `activated_at` timestamp tracks activation time
-
 ### Study Transitions
 
 [APP_FLOW.md](APP_FLOW.md) describes review balancing, remediation, and quiz generation. [SCHEMA.md](SCHEMA.md) defines the stored statuses and defaults.
@@ -491,9 +486,8 @@ Minimal provider interface for OpenAI-compatible APIs. **Interactive generation 
 
 ### Why
 
-- Background indexing and ingestion may run independently of explicit queue transitions
-- No async orchestration
-- No hidden goroutines
+- Background indexing, ingestion, chunk compression, and auto-generated study notes may run in background goroutines (e.g., `InitializeReadingSession` / `CompleteReading` in `internal/app/app_study_reading.go`) independently of explicit queue transitions
+- No async queue orchestration
 - Deterministic MVP > premature optimization
 - Cost optimization via model tiering
 
@@ -627,7 +621,6 @@ Generated follow-up quiz tasks may mount immediately after Reader completion if 
 
 All queue mutations MUST originate from:
 - Explicit user actions (clicking complete, skip)
-- Deterministic startup recovery (timeout stale ACTIVE tasks)
 - Synchronous completion flows (task A completes → task B inserted)
 
 **Prohibited:**

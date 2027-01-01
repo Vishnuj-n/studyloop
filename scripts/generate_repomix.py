@@ -342,7 +342,7 @@ DEEP_DIVE_MODULES = {
             "internal/db/study_notes_repo_test.go",
             "frontend/src/pages/Quiz.vue",
             "frontend/src/pages/Quiz.spec.js",
-            "frontend/src/pages/QuizAnalysis.vue",
+            "frontend/src/features/quiz/QuizRemediationPanel.vue",
             "frontend/src/pages/WrittenAssessment.vue",
             "frontend/src/pages/Socratic.vue",
             "frontend/src/pages/SocraticRescue.vue",
