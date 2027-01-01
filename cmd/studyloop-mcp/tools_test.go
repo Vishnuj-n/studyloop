@@ -290,3 +290,112 @@ func assertNoArrayTypes(t *testing.T, path string, node any) {
 		}
 	}
 }
+
+func TestGetStudyStatusDueFlashcardsMatchesSharedSummary(t *testing.T) {
+	repo := newTestRepo(t)
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	now := time.Date(2027, 1, 1, 18, 12, 52, 0, ist)
+	endOfDay := db.LocalEndOfDayUnix(now)
+
+	// Profiles, topics, notebooks
+	for _, p := range []string{"prof-a", "prof-b"} {
+		if _, err := repo.ExecForTest(`INSERT INTO study_profiles (id, name, deadline_at) VALUES (?, ?, ?)`, p, p, now.AddDate(0, 1, 0).Unix()); err != nil {
+			t.Fatalf("insert profile %s: %v", p, err)
+		}
+	}
+	if _, err := repo.ExecForTest(`UPDATE user_settings SET active_profile_id = 'prof-a' WHERE id = 1`); err != nil {
+		t.Fatalf("update active profile: %v", err)
+	}
+	for _, top := range []string{"top-a", "top-b"} {
+		if _, err := repo.ExecForTest(`INSERT INTO topics (id, title, start_page, end_page) VALUES (?, ?, 1, 10)`, top, top); err != nil {
+			t.Fatalf("insert topic %s: %v", top, err)
+		}
+	}
+	if err := repo.CreateNotebook("nb-a", "NB A", "/tmp/a.pdf", "pdf", "top-a", "hash-a", 10, "prof-a"); err != nil {
+		t.Fatalf("CreateNotebook nb-a: %v", err)
+	}
+	if err := repo.CreateNotebook("nb-b", "NB B", "/tmp/b.pdf", "pdf", "top-b", "hash-b", 10, "prof-b"); err != nil {
+		t.Fatalf("CreateNotebook nb-b: %v", err)
+	}
+
+	// Active review task in prof-a with 19 pending cards
+	if _, err := repo.ExecForTest(`
+		INSERT INTO study_queue (id, notebook_id, topic_id, task_type, status, priority, payload_json)
+		VALUES ('task-rev-a', 'nb-a', 'top-a', 'FLASHCARD_REVIEW', 'ACTIVE', 1, '{"card_count":19}')
+	`); err != nil {
+		t.Fatalf("insert review task: %v", err)
+	}
+	for i := 1; i <= 19; i++ {
+		cid := "card-a-sess-" + string(rune('a'+i-1))
+		if _, err := repo.ExecForTest(`
+			INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+			VALUES (?, 'top-a', ?, 'A', ?, 0, '{"state_code":2,"stability":1,"difficulty":5}')
+		`, cid, "Prompt "+cid, now.Unix()-3600); err != nil {
+			t.Fatalf("insert session card: %v", err)
+		}
+		if _, err := repo.ExecForTest(`
+			INSERT INTO review_task_cards (task_id, card_id, status) VALUES ('task-rev-a', ?, 'pending')
+		`, cid); err != nil {
+			t.Fatalf("link session card: %v", err)
+		}
+	}
+
+	// 2 unlinked cards due before now + 1 due later today (before IST midnight) + 1 due tomorrow + 1 suspended
+	for _, tc := range []struct {
+		id        string
+		due       int64
+		suspended int
+	}{
+		{"card-a-past-1", now.Unix() - 600, 0},
+		{"card-a-past-2", now.Unix() - 120, 0},
+		{"card-a-later-today", now.Unix() + 3600, 0}, // 19:12 IST (same day, after now)
+		{"card-a-tomorrow", endOfDay + 60, 0},
+		{"card-a-suspended", now.Unix() - 600, 1},
+	} {
+		if _, err := repo.ExecForTest(`
+			INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+			VALUES (?, 'top-a', ?, 'A', ?, ?, '{"state_code":2,"stability":1,"difficulty":5}')
+		`, tc.id, "Prompt "+tc.id, tc.due, tc.suspended); err != nil {
+			t.Fatalf("insert card %s: %v", tc.id, err)
+		}
+	}
+
+	// 4 due cards in prof-b (must NOT bleed into prof-a, and must be returned when profile_id='prof-b')
+	for i := 1; i <= 4; i++ {
+		cid := "card-b-" + string(rune('0'+i))
+		if _, err := repo.ExecForTest(`
+			INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+			VALUES (?, 'top-b', ?, 'A', ?, 0, '{"state_code":2,"stability":1,"difficulty":5}')
+		`, cid, "Prompt "+cid, now.Unix()-60); err != nil {
+			t.Fatalf("insert prof-b card: %v", err)
+		}
+	}
+
+	deps := &serverDeps{
+		repo:    repo,
+		nowFunc: func() time.Time { return now },
+	}
+
+	_, statusA, err := deps.handleGetStudyStatus(context.Background(), nil, StudyStatusInput{})
+	if err != nil {
+		t.Fatalf("handleGetStudyStatus prof-a: %v", err)
+	}
+	wantA, err := repo.GetDueFlashcardSummaryForProfile("prof-a", endOfDay)
+	if err != nil {
+		t.Fatalf("GetDueFlashcardSummaryForProfile prof-a: %v", err)
+	}
+	if wantA.InSessionPending != 19 || wantA.UnlinkedDue != 3 || wantA.TotalDue != 22 {
+		t.Fatalf("unexpected shared summary for prof-a: %+v", wantA)
+	}
+	if statusA.DueFlashcards != wantA.TotalDue {
+		t.Fatalf("MCP due_flashcards=%d does not match shared summary TotalDue=%d", statusA.DueFlashcards, wantA.TotalDue)
+	}
+
+	_, statusB, err := deps.handleGetStudyStatus(context.Background(), nil, StudyStatusInput{ProfileID: "prof-b"})
+	if err != nil {
+		t.Fatalf("handleGetStudyStatus prof-b: %v", err)
+	}
+	if statusB.DueFlashcards != 4 {
+		t.Fatalf("expected prof-b due_flashcards=4, got %d", statusB.DueFlashcards)
+	}
+}

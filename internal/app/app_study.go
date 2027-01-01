@@ -165,13 +165,10 @@ func requireRepo(a *App) (*db.Repository, map[string]interface{}) {
 	return repo, nil
 }
 
-// ponytail: computes client local end-of-day cutoff for day-boundary review scheduling
+// clientEndOfDayUnix computes the client local end-of-day cutoff for day-boundary review scheduling.
 func clientEndOfDayUnix(timezoneOffsetMinutes int) int64 {
 	loc := time.FixedZone("ClientZone", -timezoneOffsetMinutes*60)
-	now := time.Now().In(loc)
-	y, m, d := now.Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
-	return midnight.AddDate(0, 0, 1).Unix()
+	return db.LocalEndOfDayUnix(time.Now().In(loc))
 }
 
 func (a *App) GetTodayPlan(timezoneOffsetMinutes ...int) map[string]interface{} {
@@ -208,11 +205,12 @@ func (a *App) GetTodayPlan(timezoneOffsetMinutes ...int) map[string]interface{} 
 		return map[string]interface{}{"error": err.Error()}
 	}
 
-	// ponytail: day-boundary due cutoff matches forecast widget and standard spaced repetition rules
-	dueCards, err := repo.QueryDueReviewCards(dueCutoff)
+	// Single source of truth for due & in-session review card counts (shared with MCP get_study_status).
+	dueSummary, err := repo.GetDueFlashcardSummaryForProfile(activeProfileID, dueCutoff)
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
+	dueCards := dueSummary.UnlinkedDue
 	settings, err := repo.GetUserSettings()
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
@@ -228,18 +226,7 @@ func (a *App) GetTodayPlan(timezoneOffsetMinutes ...int) map[string]interface{} 
 
 	actualReviewCards := materializedCards
 	actualReviewMinutes := safeReviewBudget
-
-	// ponytail: sum cards from existing review tasks in queueTasks
-	existingReviewCards := 0
-	for _, task := range queueTasks {
-		if task.ActionType == "flashcard_review" {
-			cards := int(math.Round(float64(task.EstimateMinutes) / scheduler.ReviewMinutesPerCard))
-			if cards <= 0 {
-				cards = 1
-			}
-			existingReviewCards += cards
-		}
-	}
+	existingReviewCards := dueSummary.InSessionPending
 
 	if actionCounts["flashcard_review"] == 0 && materializedCards > 0 {
 		if reviewTask, cards, mins, ok := buildReviewTaskForPlan(repo, dueCutoff, materializedCards); ok {
@@ -253,7 +240,7 @@ func (a *App) GetTodayPlan(timezoneOffsetMinutes ...int) map[string]interface{} 
 		actualReviewMinutes = int(math.Ceil(float64(existingReviewCards) * scheduler.ReviewMinutesPerCard))
 	}
 
-	totalDueCards := dueCards + existingReviewCards
+	totalDueCards := dueSummary.TotalDue
 	deferredCards := totalDueCards - actualReviewCards
 	if deferredCards < 0 {
 		deferredCards = 0

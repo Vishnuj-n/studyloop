@@ -155,6 +155,133 @@ func TestTodayPlanReflectsRemainingReviewCardsAfterPartialReview(t *testing.T) {
 	}
 }
 
+func TestDueFlashcardCountConsistencyOddSessionAndEndOfDay(t *testing.T) {
+	app := newTestApp(t)
+
+	// Reproduces the exact reported drift:
+	// - 19 pending cards linked to an active FLASHCARD_REVIEW task (odd count previously rounded up to 20 via estimate_minutes)
+	// - 2 unlinked cards due before now
+	// - 1 unlinked card due later today (between now and local end-of-day)
+	// - 1 unlinked card due tomorrow (excluded)
+	// - 1 suspended card due before now (excluded)
+	const tzOffset = -330 // IST (UTC+05:30)
+	cutoff := clientEndOfDayUnix(tzOffset)
+	nowUnix := time.Now().Unix()
+
+	if err := app.repo.EnsureTopic("topic-drift", "Topic Drift"); err != nil {
+		t.Fatalf("EnsureTopic failed: %v", err)
+	}
+	if err := app.repo.CreateNotebook("nb-drift", "Notebook Drift", "/path", "pdf", "topic-drift", "", 1, ""); err != nil {
+		t.Fatalf("CreateNotebook failed: %v", err)
+	}
+	if err := app.repo.EnsureNotebookTopic("nb-drift", "topic-drift"); err != nil {
+		t.Fatalf("EnsureNotebookTopic failed: %v", err)
+	}
+
+	// Create an active review session task with 19 pending linked cards.
+	if err := app.repo.InsertStudyTask(models.StudyQueueTask{
+		ID:          "task-review-19",
+		NotebookID:  "nb-drift",
+		TopicID:     "topic-drift",
+		TaskType:    models.StudyTaskTypeFlashcardReview,
+		Status:      models.StudyTaskStatusActive,
+		Priority:    1,
+		PayloadJSON: `{"card_count":19}`,
+	}); err != nil {
+		t.Fatalf("InsertStudyTask failed: %v", err)
+	}
+	for i := 1; i <= 19; i++ {
+		cid := fmt.Sprintf("card-session-%d", i)
+		if _, err := testRepo.ExecForTest(`
+			INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+			VALUES (?, 'topic-drift', ?, 'A', ?, 0, '{"state_code":2,"stability":1,"difficulty":5}')
+		`, cid, fmt.Sprintf("SQ%d", i), nowUnix-3600); err != nil {
+			t.Fatalf("insert session card %s: %v", cid, err)
+		}
+		if _, err := testRepo.ExecForTest(`
+			INSERT INTO review_task_cards (task_id, card_id, status)
+			VALUES ('task-review-19', ?, 'pending')
+		`, cid); err != nil {
+			t.Fatalf("link session card %s: %v", cid, err)
+		}
+	}
+
+	// 2 unlinked cards already past due
+	for i := 1; i <= 2; i++ {
+		if _, err := testRepo.ExecForTest(`
+			INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+			VALUES (?, 'topic-drift', ?, 'A', ?, 0, '{"state_code":2,"stability":1,"difficulty":5}')
+		`, fmt.Sprintf("card-overdue-%d", i), fmt.Sprintf("OQ%d", i), nowUnix-120); err != nil {
+			t.Fatalf("insert overdue card: %v", err)
+		}
+	}
+	// 1 unlinked card due later today before local midnight
+	laterToday := nowUnix + (cutoff-nowUnix)/2
+	if laterToday <= nowUnix {
+		laterToday = nowUnix + 1
+	}
+	if _, err := testRepo.ExecForTest(`
+		INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+		VALUES ('card-later-today', 'topic-drift', 'LQ', 'A', ?, 0, '{"state_code":2,"stability":1,"difficulty":5}')
+	`, laterToday); err != nil {
+		t.Fatalf("insert later-today card: %v", err)
+	}
+	// 1 unlinked card due tomorrow (must NOT count)
+	if _, err := testRepo.ExecForTest(`
+		INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+		VALUES ('card-tomorrow', 'topic-drift', 'TQ', 'A', ?, 0, '{"state_code":2,"stability":1,"difficulty":5}')
+	`, cutoff+3600); err != nil {
+		t.Fatalf("insert tomorrow card: %v", err)
+	}
+	// 1 suspended card due in the past (must NOT count)
+	if _, err := testRepo.ExecForTest(`
+		INSERT INTO fsrs_cards (id, topic_id, prompt, answer, due_at, suspended, state_json)
+		VALUES ('card-suspended', 'topic-drift', 'XQ', 'A', ?, 1, '{"state_code":2,"stability":1,"difficulty":5}')
+	`, nowUnix-3600); err != nil {
+		t.Fatalf("insert suspended card: %v", err)
+	}
+
+	plan := app.GetTodayPlan(tzOffset)
+	dueReviewCards, _ := plan["due_review_cards"].(int)
+	totalDueReviewCards, _ := plan["total_due_review_cards"].(int)
+	remainingOverdue := totalDueReviewCards - dueReviewCards
+
+	if dueReviewCards != 19 {
+		t.Fatalf("expected due_review_cards=19 (matching session card count), got %d", dueReviewCards)
+	}
+	if totalDueReviewCards != 22 {
+		t.Fatalf("expected total_due_review_cards=22 (19 in-session + 3 unlinked), got %d", totalDueReviewCards)
+	}
+	if remainingOverdue != 3 {
+		t.Fatalf("expected remaining overdue=3, got %d", remainingOverdue)
+	}
+
+	// Verify subtitle matches big counter exactly.
+	tasks, _ := plan["tasks"].([]models.ScheduledTask)
+	foundReviewTask := false
+	for _, tk := range tasks {
+		if tk.ID == "task-review-19" {
+			foundReviewTask = true
+			wantMeta := "Spaced repetition review (19 cards)"
+			if tk.Meta != wantMeta {
+				t.Fatalf("expected review task meta %q, got %q", wantMeta, tk.Meta)
+			}
+		}
+	}
+	if !foundReviewTask {
+		t.Fatalf("expected task-review-19 in TodayPlan tasks")
+	}
+
+	// Verify the shared source-of-truth helper agrees identically.
+	summary, err := app.repo.GetDueFlashcardSummaryForProfile("", cutoff)
+	if err != nil {
+		t.Fatalf("GetDueFlashcardSummaryForProfile failed: %v", err)
+	}
+	if summary.InSessionPending != dueReviewCards || summary.UnlinkedDue != remainingOverdue || summary.TotalDue != totalDueReviewCards {
+		t.Fatalf("summary %+v does not match plan (due=%d remaining=%d total=%d)", summary, dueReviewCards, remainingOverdue, totalDueReviewCards)
+	}
+}
+
 func TestCompleteMilestoneExam_WiresScoreAndTiesRewards(t *testing.T) {
 	app := newTestApp(t)
 

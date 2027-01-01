@@ -234,11 +234,12 @@ func (d *serverDeps) handleGetStudyStatus(_ context.Context, _ *mcp.CallToolRequ
 	}
 	out.CurrentStreakDays, out.CompletedToday = computeCurrentStreak(completedTimes, frozenDates, now)
 
-	dueCards, err := d.repo.QueryDueReviewCards(now.Unix())
+	dueCutoff := db.LocalEndOfDayUnix(now)
+	dueSummary, err := d.repo.GetDueFlashcardSummaryForProfile(profileID, dueCutoff)
 	if err != nil {
 		return nil, out, fmt.Errorf("failed to query due flashcards: %w", err)
 	}
-	out.DueFlashcards = dueCards
+	out.DueFlashcards = dueSummary.TotalDue
 
 	pendingTasks, err := d.repo.GetAllPendingTasks()
 	if err != nil {

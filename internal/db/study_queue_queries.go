@@ -814,24 +814,45 @@ func buildInPlaceholders(count int) string {
 	return strings.TrimRight(strings.Repeat("?,", count), ",")
 }
 
-func (r *Repository) queryDueReviewCardsHelper(dueCondition string, dueArgs ...interface{}) (int, error) {
-	var activeProfileID sql.NullString
-	if err := r.db.QueryRow(`
-		SELECT COALESCE(active_profile_id, '') FROM user_settings WHERE id = 1
-	`).Scan(&activeProfileID); err != nil && err != sql.ErrNoRows {
-		return 0, err
-	}
+// DueFlashcardSummary is the single source of truth for due flashcard counts
+// across the dashboard ("Today's Tasks") and the MCP get_study_status tool.
+//
+// Definitions (for a resolved profile and inclusive cutoff Unix timestamp):
+//   - UnlinkedDue: non-suspended cards with due_at <= cutoff not linked to any
+//     PENDING or ACTIVE FLASHCARD_REVIEW task.
+//   - InSessionPending: distinct pending review_task_cards links belonging to
+//     PENDING or ACTIVE FLASHCARD_REVIEW tasks for the allowed profiles.
+//   - TotalDue: UnlinkedDue + InSessionPending.
+type DueFlashcardSummary struct {
+	UnlinkedDue      int
+	InSessionPending int
+	TotalDue         int
+}
 
-	activeProfileStr := ""
-	if activeProfileID.Valid {
-		activeProfileStr = activeProfileID.String
-	}
+// LocalEndOfDayUnix returns the Unix timestamp for the end of the current local day
+// (00:00:00 of the next calendar day in now.Location()).
+func LocalEndOfDayUnix(now time.Time) int64 {
+	y, m, d := now.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).AddDate(0, 0, 1).Unix()
+}
 
-	allowedProfiles, err := r.GetAllowedFlashcardProfileIDs(activeProfileStr)
-	if err != nil {
-		return 0, err
+func (r *Repository) allowedFlashcardProfiles(profileID string) ([]string, error) {
+	resolved := strings.TrimSpace(profileID)
+	if resolved == "" {
+		var activeProfileID sql.NullString
+		if err := r.db.QueryRow(`
+			SELECT COALESCE(active_profile_id, '') FROM user_settings WHERE id = 1
+		`).Scan(&activeProfileID); err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+		if activeProfileID.Valid {
+			resolved = activeProfileID.String
+		}
 	}
+	return r.GetAllowedFlashcardProfileIDs(resolved)
+}
 
+func (r *Repository) countUnlinkedDueReviewCards(allowedProfiles []string, dueCondition string, dueArgs ...interface{}) (int, error) {
 	var count int
 	query := `
 		SELECT COUNT(DISTINCT fc.id)
@@ -864,8 +885,62 @@ func (r *Repository) queryDueReviewCardsHelper(dueCondition string, dueArgs ...i
 		}
 	}
 
-	err = r.db.QueryRow(query, args...).Scan(&count)
+	err := r.db.QueryRow(query, args...).Scan(&count)
 	return count, err
+}
+
+func (r *Repository) countInSessionPendingReviewCards(allowedProfiles []string) (int, error) {
+	var count int
+	query := `
+		SELECT COUNT(DISTINCT rtc.card_id)
+		FROM review_task_cards rtc
+		JOIN study_queue sq ON sq.id = rtc.task_id
+		JOIN notebooks n ON n.id = sq.notebook_id
+		WHERE rtc.status = 'pending'
+		  AND sq.task_type = 'FLASHCARD_REVIEW'
+		  AND sq.status IN ('PENDING', 'ACTIVE')
+	`
+	var args []interface{}
+	if len(allowedProfiles) > 0 {
+		query += fmt.Sprintf(` AND (n.profile_id IN (%s) OR n.profile_id IS NULL OR n.profile_id = '') `, buildInPlaceholders(len(allowedProfiles)))
+		for _, p := range allowedProfiles {
+			args = append(args, p)
+		}
+	}
+
+	err := r.db.QueryRow(query, args...).Scan(&count)
+	return count, err
+}
+
+// GetDueFlashcardSummaryForProfile returns exact unlinked, in-session pending, and total
+// due flashcard counts for the given profile (or active_profile_id if empty) using the
+// inclusive cutoff timestamp.
+func (r *Repository) GetDueFlashcardSummaryForProfile(profileID string, cutoff int64) (DueFlashcardSummary, error) {
+	allowedProfiles, err := r.allowedFlashcardProfiles(profileID)
+	if err != nil {
+		return DueFlashcardSummary{}, fmt.Errorf("GetDueFlashcardSummaryForProfile: reading allowed profiles: %w", err)
+	}
+	unlinkedDue, err := r.countUnlinkedDueReviewCards(allowedProfiles, "AND fc.due_at <= ?", cutoff)
+	if err != nil {
+		return DueFlashcardSummary{}, fmt.Errorf("GetDueFlashcardSummaryForProfile: counting unlinked due cards: %w", err)
+	}
+	inSessionPending, err := r.countInSessionPendingReviewCards(allowedProfiles)
+	if err != nil {
+		return DueFlashcardSummary{}, fmt.Errorf("GetDueFlashcardSummaryForProfile: counting in-session pending cards: %w", err)
+	}
+	return DueFlashcardSummary{
+		UnlinkedDue:      unlinkedDue,
+		InSessionPending: inSessionPending,
+		TotalDue:         unlinkedDue + inSessionPending,
+	}, nil
+}
+
+func (r *Repository) queryDueReviewCardsHelper(dueCondition string, dueArgs ...interface{}) (int, error) {
+	allowedProfiles, err := r.allowedFlashcardProfiles("")
+	if err != nil {
+		return 0, err
+	}
+	return r.countUnlinkedDueReviewCards(allowedProfiles, dueCondition, dueArgs...)
 }
 
 // QueryDueReviewCards counts cards due by the given time, scoped to existing topics.
