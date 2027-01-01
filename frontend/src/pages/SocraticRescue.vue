@@ -3,7 +3,7 @@
     <header class="page-header">
       <p class="eyebrow">Remediation</p>
       <h1>Concept Rescue</h1>
-      <p class="subtitle">Failed quiz twice. Complete the Concept Rescue session below to retry.</p>
+      <p class="subtitle">Quiz needs another look. Complete the Concept Rescue session below to unlock your retry.</p>
     </header>
 
     <div v-if="loading" class="loading-state">

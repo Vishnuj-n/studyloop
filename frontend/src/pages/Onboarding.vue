@@ -184,7 +184,7 @@
               id="llm-api-key"
               v-model="llmFastKey"
               type="password"
-              placeholder="Paste key to save in OS credential manager"
+              placeholder="Paste key to save securely on your device"
             />
             <p class="hint" style="margin-top: 4px; font-size: 0.8rem; opacity: 0.85">
               Get free key:
@@ -240,7 +240,7 @@
                 id="heavy-api-key"
                 v-model="llmHeavyKey"
                 type="password"
-                placeholder="Paste key to save in OS credential manager"
+                placeholder="Paste key to save securely on your device"
               />
               <p class="hint" style="margin-top: 4px; font-size: 0.8rem; opacity: 0.85">
                 Get free key:
@@ -757,7 +757,7 @@ function startRagSetup() {
       }
     })
     .catch((err) => {
-      ragError.value = err.message || 'RAG setup failed.'
+      ragError.value = err.message || 'Smart textbook search setup failed.'
       isSettingUpRag.value = false
       Events.Off('rag-setup-progress')
     })

@@ -15,6 +15,7 @@
             v-model="searchQuery"
             type="text"
             placeholder="Search settings..."
+            aria-label="Search settings"
             class="settings-search-input"
           />
           <button
@@ -22,6 +23,7 @@
             type="button"
             class="search-clear-btn"
             title="Clear search"
+            aria-label="Clear search"
             @click="searchQuery = ''"
           >
             <BaseIcon name="x" size="12" />
@@ -36,6 +38,7 @@
           type="button"
           class="rail-item"
           :class="{ active: activeCategory === cat.id }"
+          :aria-current="activeCategory === cat.id ? 'page' : undefined"
           @click="activeCategory = cat.id"
         >
           <div class="rail-item-top">

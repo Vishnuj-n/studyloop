@@ -457,6 +457,12 @@ function handleVisibilityChange() {
   }
 }
 
+function handleUpdateModalKeydown(event) {
+  if (event.key === 'Escape' && showUpdateModal.value && !updatingModal.value) {
+    showUpdateModal.value = false
+  }
+}
+
 onMounted(() => {
   initClerk()
   syncScheduler()
@@ -481,6 +487,7 @@ onMounted(() => {
   })
   window.addEventListener('study-reward-earned', handleStudyReward)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  document.addEventListener('keydown', handleUpdateModalKeydown)
   handleVisibilityChange()
 })
 
@@ -496,6 +503,7 @@ onUnmounted(() => {
   if (cancelUpdateProgressListener) cancelUpdateProgressListener()
   Events.Off('update:progress')
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  document.removeEventListener('keydown', handleUpdateModalKeydown)
 })
 </script>
 
@@ -507,10 +515,15 @@ onUnmounted(() => {
       <!-- Update Alert Modal -->
       <Teleport to="body">
         <div v-if="showUpdateModal" class="update-modal-overlay">
-          <div class="update-modal">
+          <div
+            class="update-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-modal-title"
+          >
             <div class="update-modal-header">
               <span class="warning-icon"><BaseIcon name="rocket" size="20" /></span>
-              <h2>Update Available</h2>
+              <h2 id="update-modal-title">Update Available</h2>
             </div>
             <div class="update-modal-body">
               <p class="update-msg">A new update for Studyloop is ready!</p>

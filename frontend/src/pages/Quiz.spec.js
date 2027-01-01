@@ -16,6 +16,7 @@ vi.mock('../services/appApi', () => ({
   generateQuizForPageRange: vi.fn(),
   generateFlashcards: vi.fn(),
   getUserSettings: vi.fn(),
+  analyzeQuizFailure: vi.fn(),
 }))
 
 const pushMock = vi.fn()
@@ -151,7 +152,7 @@ describe('Quiz.vue Integration & State', () => {
     expect(wrapper.find('.state-text').text()).toBe('System overload')
   })
 
-  it('navigates to quiz-analysis with proper cluster payload when clicking Detailed Analysis button', async () => {
+  it('renders inline remediation panel and chapter accuracy instead of navigating to quiz-analysis', async () => {
     routeQuery.value = { task_id: 'task-diag' }
 
     appApi.getNotebooks.mockResolvedValue([])
@@ -193,6 +194,14 @@ describe('Quiz.vue Integration & State', () => {
       },
     })
 
+    appApi.analyzeQuizFailure.mockResolvedValue({
+      result: {
+        core_misconception: 'Test misconception',
+        golden_rule: 'Test takeaway rule',
+        actionable_tip: 'Test study advice',
+      },
+    })
+
     const wrapper = mount(Quiz)
     await flushPromises()
 
@@ -203,20 +212,23 @@ describe('Quiz.vue Integration & State', () => {
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
 
-    const analysisBtn = wrapper.find('.analysis-link-btn')
-    expect(analysisBtn.exists()).toBe(true)
+    // Old separate analysis button is gone
+    expect(wrapper.find('.analysis-link-btn').exists()).toBe(false)
+    expect(pushMock).not.toHaveBeenCalled()
 
-    await analysisBtn.trigger('click')
-    await flushPromises()
+    // Missed question shown expanded, correct question collapsed
+    expect(wrapper.text()).toContain('Missed Questions (1)')
+    expect(wrapper.text()).toContain('Review 1 correct answer')
 
-    const storedData = JSON.parse(sessionStorage.getItem('studyloop_quiz_analysis') || '{}')
-    expect(storedData.taskId).toBe('task-diag')
-    expect(storedData.notebookId).toBe('nb-101')
-    expect(storedData.clusters).toHaveLength(2)
-    expect(pushMock).toHaveBeenCalledWith({
-      path: '/quiz-analysis',
-      query: { taskId: 'task-diag' },
-    })
+    // Inline AI Root-Cause Diagnosis auto-runs for failed queue quiz
+    expect(appApi.analyzeQuizFailure).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Test misconception')
+    expect(wrapper.text()).toContain('Test takeaway rule')
+    expect(wrapper.text()).toContain('Test study advice')
+
+    // Multi-chapter real accuracy bars shown (no synthetic LLM percentages)
+    expect(wrapper.text()).toContain('Chapter Accuracy')
+    expect(wrapper.text()).toContain('1/2 Mastered')
   })
 
   it('redirects to /examiner when task payload mode is examiner_only', async () => {

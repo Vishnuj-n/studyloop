@@ -182,39 +182,86 @@
         </p>
       </div>
 
-      <!-- Questions Breakdown (Correct / Incorrect review) -->
+      <!-- Inline Remediation (AI Root-Cause Diagnosis, Socratic actions, & real chapter accuracy) -->
+      <QuizRemediationPanel
+        v-if="incorrectQuestions.length > 0 || resultClusters.length > 1"
+        :notebook-id="activeNotebookID"
+        :clusters="resultClusters"
+        :auto-diagnose="shouldAutoDiagnose"
+      />
+
+      <!-- Questions Breakdown (Missed expanded by default; Correct collapsed) -->
       <section v-if="questions.length > 0" class="result-breakdown">
-        <h3 class="breakdown-title">Question Breakdown</h3>
-        <article
-          v-for="(q, index) in questions"
-          :key="q.id"
-          class="breakdown-card"
-          :class="isCorrect(q) ? 'breakdown-card--correct' : 'breakdown-card--incorrect'"
-        >
-          <div class="breakdown-header">
-            <span class="question-num">{{ index + 1 }}</span>
-            <span class="breakdown-status" style="display: inline-flex; align-items: center; gap: 4px;">
-              <BaseIcon :name="isCorrect(q) ? 'check' : 'x'" size="13" />
-              <span>{{ isCorrect(q) ? 'Correct' : 'Incorrect' }}</span>
-            </span>
-          </div>
-          <p class="question-prompt">{{ q.prompt }}</p>
-          <div class="breakdown-answers">
-            <p class="answer-item">
-              <span class="answer-label">Your Answer:</span>
-              <span
-                class="answer-val"
-                :class="isCorrect(q) ? 'val--correct' : 'val--incorrect'"
-              >
-                {{ answers[q.id] || 'None' }}
+        <template v-if="incorrectQuestions.length > 0">
+          <h3 class="breakdown-title">
+            Missed Questions ({{ incorrectQuestions.length }})
+          </h3>
+          <article
+            v-for="item in incorrectQuestions"
+            :key="item.q.id"
+            class="breakdown-card breakdown-card--incorrect"
+          >
+            <div class="breakdown-header">
+              <span class="question-num">Question {{ item.index + 1 }}</span>
+              <span class="breakdown-status" style="display: inline-flex; align-items: center; gap: 4px;">
+                <BaseIcon name="x" size="13" />
+                <span>Incorrect</span>
               </span>
-            </p>
-            <p v-if="!isCorrect(q)" class="answer-item">
-              <span class="answer-label">Correct Answer:</span>
-              <span class="answer-val val--correct">{{ q.correct_answer }}</span>
-            </p>
-          </div>
-        </article>
+            </div>
+            <p class="question-prompt">{{ item.q.prompt }}</p>
+            <div class="breakdown-answers">
+              <p class="answer-item">
+                <span class="answer-label">Your Answer:</span>
+                <span class="answer-val val--incorrect">
+                  {{ answers[item.q.id] || 'None' }}
+                </span>
+              </p>
+              <p class="answer-item">
+                <span class="answer-label">Correct Answer:</span>
+                <span class="answer-val val--correct">{{ item.q.correct_answer }}</span>
+              </p>
+            </div>
+          </article>
+        </template>
+
+        <div v-if="correctQuestions.length > 0" class="correct-toggle-wrap">
+          <button
+            type="button"
+            class="correct-toggle-btn"
+            @click="showCorrectAnswers = !showCorrectAnswers"
+          >
+            <BaseIcon :name="showCorrectAnswers ? 'chevron-up' : 'chevron-down'" size="14" />
+            <span>
+              {{ showCorrectAnswers ? 'Hide' : 'Review' }}
+              {{ incorrectQuestions.length === 0 ? `answers (${correctQuestions.length})` : `${correctQuestions.length} correct ${correctQuestions.length === 1 ? 'answer' : 'answers'}` }}
+            </span>
+          </button>
+        </div>
+
+        <template v-if="showCorrectAnswers && correctQuestions.length > 0">
+          <article
+            v-for="item in correctQuestions"
+            :key="item.q.id"
+            class="breakdown-card breakdown-card--correct"
+          >
+            <div class="breakdown-header">
+              <span class="question-num">Question {{ item.index + 1 }}</span>
+              <span class="breakdown-status" style="display: inline-flex; align-items: center; gap: 4px;">
+                <BaseIcon name="check" size="13" />
+                <span>Correct</span>
+              </span>
+            </div>
+            <p class="question-prompt">{{ item.q.prompt }}</p>
+            <div class="breakdown-answers">
+              <p class="answer-item">
+                <span class="answer-label">Your Answer:</span>
+                <span class="answer-val val--correct">
+                  {{ answers[item.q.id] || 'None' }}
+                </span>
+              </p>
+            </div>
+          </article>
+        </template>
       </section>
 
       <div class="result-panel__footer">
@@ -246,49 +293,8 @@
         >
           <span v-if="generatingFlashcards">Generating flashcards for spaced repetition...</span>
           <span v-else-if="!result.passed && result.socratic_task_id">Start Concept Rescue →</span>
+          <span v-else-if="!taskID">Return to Dashboard</span>
           <span v-else>Continue →</span>
-        </button>
-      </div>
-
-      <div v-if="questions.length > 0" class="result-panel__analysis-action">
-        <button
-          type="button"
-          class="analysis-link-btn"
-          :disabled="generatingFlashcards"
-          @click="handleGoToDetailedAnalysis"
-        >
-          <svg
-            class="analysis-svg"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M18 20V10" />
-            <path d="M12 20V4" />
-            <path d="M6 20v-6" />
-          </svg>
-          <span>Detailed Performance Breakdown & Socratic Prompts</span>
-          <svg
-            class="analysis-arrow-svg"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M5 12h14" />
-            <path d="M12 5l7 7-7 7" />
-          </svg>
         </button>
       </div>
     </article>
@@ -510,6 +516,7 @@ import {
 } from '../services/appApi'
 import StudyPageLayout from '../components/StudyPageLayout.vue'
 import MilestoneNoteReviewModal from '../components/MilestoneNoteReviewModal.vue'
+import QuizRemediationPanel from '../features/quiz/QuizRemediationPanel.vue'
 import { cleanTopicTitle } from '../composables/useReaderBase'
 import { playCorrectChime, playIncorrectThud } from '../utils/audioJuice'
 
@@ -527,6 +534,7 @@ const analyticsEnabled = ref(false)
 const anonymousUserID = ref('')
 const result = ref(null)
 const generatingFlashcards = ref(false)
+const showCorrectAnswers = ref(false)
 const quizMode = ref('')
 
 // Restart Reading Session modal state
@@ -998,11 +1006,27 @@ async function confirmCreateFlashcardsAndMove() {
   }
 }
 
-function handleGoToDetailedAnalysis() {
-  const nbID = taskMeta.value?.notebook_id || selectedNotebookID.value || ''
-  const isMilestone = taskMeta.value?.task_type === 'MILESTONE_EXAM'
+const activeNotebookID = computed(
+  () => taskMeta.value?.notebook_id || selectedNotebookID.value || ''
+)
 
-  // Cluster grouping logic
+const incorrectQuestions = computed(() =>
+  questions.value
+    .map((q, index) => ({ q, index }))
+    .filter((item) => !isCorrect(item.q))
+)
+
+const correctQuestions = computed(() =>
+  questions.value
+    .map((q, index) => ({ q, index }))
+    .filter((item) => isCorrect(item.q))
+)
+
+const shouldAutoDiagnose = computed(
+  () => Boolean(result.value && !result.value.passed && taskID.value && incorrectQuestions.value.length > 0)
+)
+
+const resultClusters = computed(() => {
   const clusterMap = new Map()
   for (const q of questions.value) {
     const topicId = q.topic_id || taskMeta.value?.topic_id || 'default'
@@ -1027,6 +1051,7 @@ function handleGoToDetailedAnalysis() {
     clusterMap.get(key).questions.push(q)
   }
 
+  const threshold = result.value?.passing_score
   const clusters = []
   for (const item of clusterMap.values()) {
     const failed = []
@@ -1056,36 +1081,12 @@ function handleGoToDetailedAnalysis() {
       totalQuestions: item.questions.length,
       correctCount: correct,
       scorePercent: scorePct,
-      passed: scorePct >= (result.value?.passing_score || 70),
+      passed: typeof threshold === 'number' && threshold > 0 ? scorePct >= threshold : failed.length === 0,
       failedQuestions: failed,
     })
   }
-
-  const analysisPayload = {
-    taskId: result.value?.task_id || taskID.value || '',
-    notebookId: nbID,
-    isMilestone,
-    overallScore: result.value?.score || 0,
-    overallPassed: !!result.value?.passed,
-    flashcardsPending: !!(result.value?.passed && result.value?.flashcards_pending),
-    clusters,
-  }
-
-  try {
-    sessionStorage.setItem('studyloop_quiz_analysis', JSON.stringify(analysisPayload))
-  } catch (e) {
-    console.warn('Failed to save quiz analysis to sessionStorage:', e)
-    error.value = 'Failed to save quiz analysis data. Storage is unavailable.'
-    return
-  }
-
-  router.push({
-    path: '/quiz-analysis',
-    query: {
-      taskId: analysisPayload.taskId || undefined,
-    },
-  })
-}
+  return clusters
+})
 
 function handleRestartReading() {
   restartReadingError.value = ''
@@ -1675,40 +1676,31 @@ async function confirmRestartReading() {
   color: #e74c3c;
 }
 
-.result-panel__analysis-action {
+.correct-toggle-wrap {
   display: flex;
-  justify-content: center;
-  margin-top: 16px;
+  justify-content: flex-start;
 }
 
-.analysis-link-btn {
+.correct-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: transparent;
   border: 1px solid var(--outline-variant);
-  border-radius: 6px;
-  padding: 8px 16px;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-family: inherit;
   font-size: 0.8125rem;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--muted-text);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
-.analysis-link-btn:hover:not(:disabled) {
+.correct-toggle-btn:hover {
   color: var(--on-surface);
   border-color: var(--muted-text);
   background: var(--surface-container-low);
-}
-
-.analysis-link-btn:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.analysis-svg,
-.analysis-arrow-svg {
-  flex-shrink: 0;
 }
 
 /* ── Restart Reading Button ───────────────────── */

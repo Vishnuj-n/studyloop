@@ -39,11 +39,6 @@ const routes = [
     name: 'rewards',
     component: () => import('../pages/Rewards.vue'),
   },
-  {
-    path: '/quiz-analysis',
-    name: 'quiz-analysis',
-    component: () => import('../pages/QuizAnalysis.vue'),
-  },
   { path: '/settings', name: 'settings', component: () => import('../pages/Settings.vue') },
   { path: '/onboarding', name: 'onboarding', component: () => import('../pages/Onboarding.vue') },
   {

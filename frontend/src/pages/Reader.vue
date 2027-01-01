@@ -246,12 +246,15 @@
             </button>
             <button
               v-if="isTaskFlow"
+              type="button"
               class="secondary skip-session-btn"
               :disabled="!resolvedTaskID || reader.loadingBundle.value || completingSession"
               title="Skip this session — pages marked as read, no quiz generated"
+              aria-label="Skip this session"
               @click="skipSession"
             >
-              <BaseIcon name="trash" size="16" />
+              <BaseIcon name="skip-forward" size="15" />
+              <span>Skip</span>
             </button>
           </div>
         </div>
@@ -1375,12 +1378,14 @@ h3 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   height: 32px;
-  width: 34px;
-  padding: 0;
+  padding: 0 10px;
   box-sizing: border-box;
-  color: #ef4444;
-  background: color-mix(in srgb, #ef4444 10%, var(--surface-container-low));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-text);
+  background: var(--surface-container-low);
   border: 1px solid var(--outline-variant);
   border-radius: 8px;
   cursor: pointer;
@@ -1389,9 +1394,9 @@ h3 {
 }
 
 .skip-session-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, #ef4444 20%, var(--surface-container-low));
-  color: #dc2626;
-  border-color: color-mix(in srgb, #ef4444 45%, transparent);
+  background: var(--surface-container);
+  color: var(--on-surface);
+  border-color: var(--outline);
   transform: translateY(-1px);
 }
 

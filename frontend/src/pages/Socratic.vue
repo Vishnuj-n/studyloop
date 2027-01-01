@@ -334,12 +334,16 @@ onMounted(async () => {
   if (!taskId.value) {
     const nbParam = route.query.notebook_id || route.query.notebookId || ''
     const topicParam = route.query.topic_id || route.query.topicId || ''
+    const promptParam = typeof route.query.prompt === 'string' ? route.query.prompt : ''
 
     if (topicParam) {
       selectedTopicID.value = topicParam
     }
     if (nbParam) {
       selectedNotebookID.value = nbParam
+    }
+    if (promptParam.trim()) {
+      inputQuestion.value = promptParam.trim()
     }
   }
 })
