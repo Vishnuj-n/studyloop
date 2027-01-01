@@ -11,7 +11,6 @@ import (
 
 	"ai-tutor/internal/extension"
 	"github.com/google/uuid"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const (
@@ -255,14 +254,12 @@ func (a *App) SetupExtension(id string) map[string]interface{} {
 			} else if strings.Contains(line, "Step 3/3") || strings.Contains(line, "Running extension verification") {
 				currentStep = 3
 			}
-			if wailsApp := application.Get(); wailsApp != nil {
-				wailsApp.Event.Emit("extension:setup:progress", map[string]interface{}{
-					"id":   id,
-					"log":  line,
-					"logs": logs,
-					"step": currentStep,
-				})
-			}
+			a.emitEvent("extension:setup:progress", map[string]interface{}{
+				"id":   id,
+				"log":  line,
+				"logs": logs,
+				"step": currentStep,
+			})
 		}
 	}
 

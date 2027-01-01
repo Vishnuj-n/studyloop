@@ -497,8 +497,8 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 			IsPro:   isPro,
 		}
 
+		a.emitEvent("clerk_auth_success", result)
 		if wailsApp := application.Get(); wailsApp != nil {
-			wailsApp.Event.Emit("clerk_auth_success", result)
 			for _, w := range wailsApp.Window.GetAll() {
 				w.UnMinimise()
 				w.Show()
@@ -611,8 +611,8 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 				Email:   email,
 				IsPro:   isPro,
 			}
+			a.emitEvent("clerk_auth_success", result)
 			if wailsApp := application.Get(); wailsApp != nil {
-				wailsApp.Event.Emit("clerk_auth_success", result)
 				for _, w := range wailsApp.Window.GetAll() {
 					w.UnMinimise()
 					w.Show()

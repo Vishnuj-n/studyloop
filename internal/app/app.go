@@ -129,7 +129,9 @@ func (a *App) initIndexQueue(ctx context.Context, repo *db.Repository) {
 	if a.indexQueue != nil {
 		a.indexQueue.Stop()
 	}
-	a.indexQueue = retrieval.NewVectorIndexQueue(repo, emb, ctx)
+	a.indexQueue = retrieval.NewVectorIndexQueue(repo, emb, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	a.indexQueue.Start()
 	q := a.indexQueue
 	a.aiMutex.Unlock()
@@ -218,7 +220,7 @@ func (a *App) startup(ctx context.Context) {
 	telemetry.SendHeartbeat(boot.Repo, getAppVersion())
 
 	if ctx != nil {
-		emitter := pomoevents.NewWailsEmitter(ctx)
+		emitter := pomoevents.NewWailsEmitter()
 		if a.pomoTimer != nil {
 			a.pomoTimer.SetEmitter(emitter)
 		}
@@ -744,7 +746,9 @@ func (a *App) warmAIBackground() {
 	if a.indexQueue != nil {
 		a.indexQueue.Stop()
 	}
-	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, a.ctx)
+	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	a.indexQueue.Start()
 	a.aiMutex.Unlock()
 
@@ -843,7 +847,9 @@ func (a *App) buildVectorIndex(emb *embeddings.OnnxEmbedder) error {
 		"detail":  "Building vector index",
 	})
 
-	indexer := retrieval.NewVectorIndexer(a.getRepo(), emb, retrieval.IndexerConfig{RecomputeOnHashMismatch: true}, a.ctx)
+	indexer := retrieval.NewVectorIndexer(a.getRepo(), emb, retrieval.IndexerConfig{RecomputeOnHashMismatch: true}, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	if err := indexer.IndexAllTopics(); err != nil {
 		return err
 	}
@@ -857,7 +863,9 @@ func (a *App) finalizeRAGSetup() {
 	if a.indexQueue != nil {
 		a.indexQueue.Stop()
 	}
-	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, a.ctx)
+	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	a.indexQueue.Start()
 	a.aiMutex.Unlock()
 
