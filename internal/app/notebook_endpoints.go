@@ -1262,9 +1262,6 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 	deadlineDate := time.Date(deadlineTime.Year(), deadlineTime.Month(), deadlineTime.Day(), 0, 0, 0, 0, time.UTC)
 
 	daysRemaining := int(deadlineDate.Sub(today).Hours() / 24)
-	if daysRemaining < 0 {
-		daysRemaining = 0
-	}
 
 	var dailyPace int
 	if daysRemaining > 0 {
@@ -1296,7 +1293,7 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 		remainingSessions = int(math.Ceil(float64(remainingWords) / float64(targetWords)))
 	}
 
-	// 1. Count Remaining Windows before Deadline
+	// Planning helper: scheduled study windows remaining before deadline
 	slotsPerDay := 1
 	var parsedSlots []struct {
 		Name  string `json:"name"`
@@ -1308,77 +1305,75 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 			slotsPerDay = len(parsedSlots)
 		}
 	}
-	remainingWindows := daysRemaining * slotsPerDay
-
-	// 2. Compute Integer Deficit
+	windowDays := daysRemaining
+	if windowDays < 0 {
+		windowDays = 0
+	}
+	remainingWindows := windowDays * slotsPerDay
 	uncoveredSessions := remainingSessions - remainingWindows
 	if uncoveredSessions < 0 {
 		uncoveredSessions = 0
 	}
 
-	// 3. Weekly Historical Pace & Projected Finish
+	// Pure 7-day rolling average pace & projected finish
 	wordsPast7Days, sessionsPast7Days, _ := repo.GetProfileCompletedReadingStatsPastNDays(profileID, 7)
+
+	requiredDailySessions := 0.0
+	if daysRemaining > 0 && remainingSessions > 0 {
+		requiredDailySessions = float64(remainingSessions) / float64(daysRemaining)
+	} else if daysRemaining == 0 && remainingSessions > 0 {
+		requiredDailySessions = float64(remainingSessions)
+	}
+	currentDailySessions := float64(sessionsPast7Days) / 7.0
 
 	var feasibilityStatus string
 	projectedFinishStr := ""
 	weeksToFinish := 0.0
+	daysGap := 0
 
-	if daysRemaining <= 0 && remainingSessions > 0 {
+	if sessionsPast7Days > 0 && remainingSessions > 0 {
+		weeksToFinish = float64(remainingSessions) / float64(sessionsPast7Days)
+		daysToFinish := int(math.Ceil(weeksToFinish * 7.0))
+		projectedFinishDate := today.AddDate(0, 0, daysToFinish)
+		projectedFinishStr = projectedFinishDate.Format(dateFormatYYYYMMDD)
+		daysGap = int(deadlineDate.Sub(projectedFinishDate).Hours() / 24)
+	}
+
+	switch {
+	case daysRemaining < 0 && remainingSessions > 0:
 		feasibilityStatus = "DEADLINE_PASSED"
-	} else if remainingSessions > remainingWindows {
-		// Capacity deficit takes precedence over historical velocity
-		feasibilityStatus = "UNCOVERED_WORKLOAD"
-	} else if sessionsPast7Days < 2 {
+	case remainingSessions == 0:
+		feasibilityStatus = "ON_TRACK"
+	case daysRemaining == 0:
+		feasibilityStatus = "AT_RISK"
+	case sessionsPast7Days < 2:
 		feasibilityStatus = "NO_DATA"
-	} else {
-		if sessionsPast7Days > 0 {
-			weeksToFinish = float64(remainingSessions) / float64(sessionsPast7Days)
-			daysToFinish := int(math.Ceil(weeksToFinish * 7.0))
-			projectedFinishDate := today.AddDate(0, 0, daysToFinish)
-			projectedFinishStr = projectedFinishDate.Format(dateFormatYYYYMMDD)
-		}
-
-		requiredWeeklyPace := 0.0
-		if daysRemaining > 0 {
-			requiredWeeklyPace = float64(remainingSessions) / (float64(daysRemaining) / 7.0)
-		}
-
-		// If the user's scheduled routine windows fully cover the remaining sessions,
-		// they are structurally ON_TRACK regardless of past 7 days lull.
-		if remainingSessions <= remainingWindows {
-			feasibilityStatus = "ON_TRACK"
-		} else if float64(sessionsPast7Days) < requiredWeeklyPace {
-			feasibilityStatus = "AT_RISK"
-		} else {
-			feasibilityStatus = "ON_TRACK"
-		}
+	case currentDailySessions >= requiredDailySessions:
+		feasibilityStatus = "ON_TRACK"
+	default:
+		feasibilityStatus = "AT_RISK"
 	}
 
 	// Friendly human pace label
 	paceLabel := ""
 	switch feasibilityStatus {
 	case "DEADLINE_PASSED":
-		paceLabel = "Exam target date passed"
+		paceLabel = "Target deadline has passed"
 	case "NO_DATA":
 		paceLabel = "Estimating pace"
-	case "UNCOVERED_WORKLOAD":
-		if uncoveredSessions == 1 {
-			paceLabel = "1 session uncovered by routine"
-		} else {
-			paceLabel = fmt.Sprintf("%d sessions uncovered by routine", uncoveredSessions)
-		}
 	case "AT_RISK":
-		paceLabel = "Pace at risk — below target pace"
+		if daysRemaining == 0 {
+			paceLabel = "Due today — finish remaining sessions"
+		} else {
+			paceLabel = "Behind pace — below 7-day target"
+		}
 	case "ON_TRACK":
-		paceLabel = "On track for deadline"
+		if remainingSessions == 0 {
+			paceLabel = "All reading completed"
+		} else {
+			paceLabel = "On track for deadline"
+		}
 	}
-
-	// Compatibility fields
-	requiredDailySessions := 0.0
-	if daysRemaining > 0 && remainingSessions > 0 {
-		requiredDailySessions = float64(remainingSessions) / float64(daysRemaining)
-	}
-	currentDailySessions := float64(sessionsPast7Days) / 7.0
 
 	return map[string]interface{}{
 		"has_deadline":            true,
@@ -1388,6 +1383,7 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 		"remaining_sessions":      remainingSessions,
 		"target_session_words":    targetWords,
 		"days_remaining":          daysRemaining,
+		"days_gap":                daysGap,
 		"slots_per_day":           slotsPerDay,
 		"remaining_windows":       remainingWindows,
 		"uncovered_sessions":      uncoveredSessions,
