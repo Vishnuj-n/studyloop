@@ -35,15 +35,18 @@ function reportRpcFailure(method, message, details = '') {
   }
 }
 
-const instrumentedBridge = new Proxy(App, {
-  get(target, prop, receiver) {
-    const val = Reflect.get(target, prop, receiver)
-    if (typeof val !== 'function' || typeof prop !== 'string' || DIAGNOSTIC_EXCLUDED_METHODS.has(prop)) {
-      return val
+function createInstrumentedBridge(source) {
+  const bridge = {}
+  if (!source) return bridge
+  for (const prop of Object.keys(source)) {
+    const val = source[prop]
+    if (typeof val !== 'function' || DIAGNOSTIC_EXCLUDED_METHODS.has(prop)) {
+      bridge[prop] = val
+      continue
     }
-    return function (...args) {
+    bridge[prop] = function (...args) {
       try {
-        const result = val.apply(target, args)
+        const result = val.apply(source, args)
         if (result && typeof result.then === 'function') {
           return result.then(
             (resolved) => {
@@ -64,8 +67,11 @@ const instrumentedBridge = new Proxy(App, {
         throw err
       }
     }
-  },
-})
+  }
+  return bridge
+}
+
+const instrumentedBridge = createInstrumentedBridge(App)
 
 // Centralized Wails bridge helpers make page-level code easier to debug.
 function appBridge() {

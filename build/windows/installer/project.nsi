@@ -79,8 +79,17 @@ ShowInstDetails show # This will always show the installation details.
 !macro StopStudyloopMCP
     ${If} ${FileExists} "$INSTDIR\bin\studyloop-mcp.exe"
         DetailPrint "Stopping running studyloop-mcp.exe from $INSTDIR\bin..."
-        nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$target = [System.IO.Path]::GetFullPath(\"$INSTDIR\bin\studyloop-mcp.exe\"); Get-Process -Name studyloop-mcp -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and ([System.IO.Path]::GetFullPath($$_.Path) -ieq $$target) } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue; try { $$_.WaitForExit(3000) | Out-Null } catch {} }"'
+        # NSIS installers are 32-bit; use Sysnative to run 64-bit PowerShell so $_.Path is readable for 64-bit processes.
+        ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+            StrCpy $1 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+        ${Else}
+            StrCpy $1 "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+        ${EndIf}
+        nsExec::ExecToLog '"$1" -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$target = [System.IO.Path]::GetFullPath(\"$INSTDIR\bin\studyloop-mcp.exe\"); Get-Process -Name studyloop-mcp -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and ([System.IO.Path]::GetFullPath($$_.Path) -ieq $$target) } | ForEach-Object { Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue; try { $$_.WaitForExit(3000) | Out-Null } catch {} }"'
         Pop $0
+        ${If} $0 != 0
+            DetailPrint "Warning: StopStudyloopMCP exited with status $0"
+        ${EndIf}
     ${EndIf}
 !macroend
 
@@ -99,8 +108,8 @@ Section
 
     # Package uv and MCP server binaries
     SetOutPath "$INSTDIR\bin"
-    !insertmacro StopStudyloopMCP
     File "..\..\bin\uv.exe"
+    !insertmacro StopStudyloopMCP
     File "..\..\bin\studyloop-mcp.exe"
 
     # Package default extensions
