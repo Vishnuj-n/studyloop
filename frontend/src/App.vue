@@ -1,7 +1,7 @@
 <script setup>
 import Sidebar from './components/Sidebar.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 import ProfileCommandPalette from './components/ProfileCommandPalette.vue'
 import { useShortcuts } from './composables/useShortcuts'
@@ -38,6 +38,17 @@ const { setupModalState, closeSetupModal } = useExtensions()
 
 const route = useRoute()
 const router = useRouter()
+const contentShellRef = ref(null)
+
+watch(
+  () => route.path,
+  async () => {
+    await nextTick()
+    if (contentShellRef.value) {
+      contentShellRef.value.scrollTop = 0
+    }
+  }
+)
 
 // ── Profile Command Palette (Ctrl+Shift+P) ────────────────────────────────
 const showProfilePalette = ref(false)
@@ -508,10 +519,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'reader-focus-active': isReaderFocusMode && route.path === '/reader' }">
+  <div
+    class="app-shell"
+    :class="{
+      'reader-focus-active': isReaderFocusMode && route.path === '/reader',
+      'settings-active': route.path === '/settings',
+    }"
+  >
     <Sidebar v-if="route.path !== '/onboarding' && route.path !== '/select-profile'" />
 
-    <main class="content-shell">
+    <main ref="contentShellRef" class="content-shell">
       <!-- Update Alert Modal -->
       <Teleport to="body">
         <div v-if="showUpdateModal" class="update-modal-overlay">
@@ -700,6 +717,11 @@ onUnmounted(() => {
   padding: 0 !important;
 }
 
+.app-shell.settings-active .content-shell {
+  padding: 0;
+  overflow: hidden;
+}
+
 .content-shell {
   flex: 1;
   min-height: 0;
@@ -839,6 +861,11 @@ onUnmounted(() => {
 
   .content-shell {
     padding: 16px;
+  }
+
+  .app-shell.settings-active .content-shell {
+    padding: 0;
+    overflow-y: auto;
   }
 }
 

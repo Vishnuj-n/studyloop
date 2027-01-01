@@ -616,9 +616,9 @@ onUnmounted(() => {
 <style scoped>
 .settings-workspace {
   display: flex;
-  margin: -16px -20px;
-  height: calc(100% + 32px);
-  min-height: 100%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
   font-family: 'Inter', sans-serif;
   color: var(--on-surface);
@@ -636,7 +636,9 @@ onUnmounted(() => {
   padding: 24px 16px;
   gap: 20px;
   height: 100%;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex-shrink: 0;
 }
 
@@ -827,8 +829,10 @@ onUnmounted(() => {
 .settings-content-viewport {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 24px 40px 48px;
   display: flex;
   flex-direction: column;
