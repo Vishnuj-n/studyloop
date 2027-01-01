@@ -187,8 +187,14 @@ func (a *App) PomodoroPickMusicFile() (string, error) {
 		SetTitle("Select MP3 file").
 		AddFilter("MP3 Audio (*.mp3)", "*.mp3").
 		PromptForSingleSelection()
-	if err != nil || srcPath == "" {
-		return srcPath, err
+	if err != nil {
+		if isDialogCancelled(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if srcPath == "" {
+		return "", nil
 	}
 
 	appDir, err := runtime.ResolveAppDir()
@@ -222,6 +228,9 @@ func (a *App) PomodoroPickMusicFolder() (string, error) {
 		CanChooseDirectories(true).
 		PromptForSingleSelection()
 	if err != nil {
+		if isDialogCancelled(err) {
+			return "", nil
+		}
 		return "", err
 	}
 	return path, nil

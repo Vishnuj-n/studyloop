@@ -107,6 +107,7 @@ import {
   setPomodoroVolume,
 } from '../services/pomodoroApi'
 import { playStudyChime } from '../services/calendarService'
+import { sendNativeNotification } from '../services/appApi'
 import { useToast } from '../composables/useToast'
 import { Events } from '@wailsio/runtime'
 
@@ -287,7 +288,13 @@ onMounted(async () => {
 
       if (sessionType.value === 'work') {
         const breakMin = Math.round((currentProfile.value?.breakDurationSec || 300) / 60)
-        showNotice(`Focus session done! Take a ${breakMin}m break.`, 'Break Time')
+        const msg = `Focus session done! Take a ${breakMin}m break.`
+        showNotice(msg, 'Break Time')
+        if (pomoSettings.value?.notifyOnComplete !== false) {
+          sendNativeNotification('Break Time', msg).catch((err) => {
+            console.warn('[POMODORO] Failed to send native notification:', err)
+          })
+        }
 
         if (currentProfile.value && currentProfile.value.breakDurationSec > 0) {
           sessionType.value = 'break'
@@ -299,7 +306,13 @@ onMounted(async () => {
           return
         }
       } else {
-        showNotice('Break is over! Ready for another focus session?', 'Focus Time')
+        const msg = 'Break is over! Ready for another focus session?'
+        showNotice(msg, 'Focus Time')
+        if (pomoSettings.value?.notifyOnComplete !== false) {
+          sendNativeNotification('Focus Time', msg).catch((err) => {
+            console.warn('[POMODORO] Failed to send native notification:', err)
+          })
+        }
         sessionType.value = 'work'
         totalSec.value = currentProfile.value ? currentProfile.value.durationSec : 25 * 60
         remainSec.value = totalSec.value

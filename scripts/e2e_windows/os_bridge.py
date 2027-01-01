@@ -75,7 +75,10 @@ def cancel_dialog(dialog: Any, main_win: Any | None = None, timeout: float = 5.0
     try:
         cancel_btn = dialog.child_window(title="Cancel", control_type="Button")
         if cancel_btn.exists(timeout=0.5):
-            cancel_btn.click_input()
+            try:
+                cancel_btn.invoke()
+            except Exception:
+                cancel_btn.click_input()
             dismissed = True
     except Exception:
         dismissed = False

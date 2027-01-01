@@ -762,3 +762,7 @@ export function deletePromptVariant(variantID) {
 export function setPromptNotebookAssignment(notebookID, category, variantID) {
   return appBridge().SetPromptNotebookAssignment(notebookID, category, variantID)
 }
+
+export function sendNativeNotification(title, body = '') {
+  return appBridge().SendNativeNotification(title, body)
+}

@@ -108,6 +108,9 @@ func (a *App) UploadStructuredPDF() map[string]interface{} {
 		AddFilter("PDF Files (*.pdf)", "*.pdf").
 		PromptForSingleSelection()
 	if err != nil {
+		if isDialogCancelled(err) {
+			return map[string]interface{}{"canceled": true}
+		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}
 

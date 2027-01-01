@@ -26,6 +26,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 // App is the thin Wails bridge — no business logic lives here.
@@ -60,6 +61,7 @@ type App struct {
 	extSetupToken       string
 	pomoTimer           *pomotimer.Service
 	pomoAudio           *pomoaudio.Service
+	notifSvc            *notifications.NotificationService
 	sessionMu           sync.RWMutex
 	sessionUserID       string
 	sessionEmail        string

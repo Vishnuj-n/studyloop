@@ -10,11 +10,13 @@ Workflow:
 5. Update internal/app/VERSION (and root VERSION if present).
 6. Commit & push updated VERSION file to remote branch.
 7. Run scripts/build.py.
-8. Run scripts/release.py.
+8. Run scripts/e2e_windows/run.py (Windows only; skip with --skip-e2e).
+9. Run scripts/release.py.
 
 CLI Options:
     --dry-run   Perform check and AI analysis without modifying files or building/releasing.
     --force     Bypass main branch check.
+    --skip-e2e  Skip Windows E2E smoke tests after build.py.
     --revert [TAG]  Revert a release: deletes GitHub release, remote tag, local tag, and resets VERSION to previous tag.
 
 Usage:
@@ -338,6 +340,11 @@ def main():
         help="Skip automatic execution of release.py after version bump and build",
     )
     parser.add_argument(
+        "--skip-e2e",
+        action="store_true",
+        help="Skip Windows E2E smoke tests after build.py",
+    )
+    parser.add_argument(
         "--revert",
         nargs="?",
         const="LATEST",
@@ -426,11 +433,31 @@ def main():
     # that has no corresponding release if build.py or release.py fails.
 
     # 6. Run build.py
-    print("\n=== Step 1/2: Running scripts/build.py ===")
+    print("\n=== Step 1/3: Running scripts/build.py ===")
     run_cmd([sys.executable, str(PROJECT_ROOT / "scripts" / "build.py")], check=True)
 
+    # 7. Run Windows E2E smoke tests against the built binary before releasing/pushing.
+    # Always pass --keep-data so we never delete the developer's local dev_data/Studyloop.db.
+    if args.skip_e2e:
+        print("\n[INFO] Skipped Windows E2E smoke tests (--skip-e2e).")
+    elif sys.platform != "win32":
+        print(f"\n[INFO] Skipped Windows E2E smoke tests (unsupported platform: {sys.platform}).")
+    else:
+        print("\n=== Step 2/3: Running scripts/e2e_windows/run.py ===")
+        e2e_exe = PROJECT_ROOT / "build" / "bin" / "Studyloop.exe"
+        run_cmd(
+            [
+                sys.executable,
+                str(PROJECT_ROOT / "scripts" / "e2e_windows" / "run.py"),
+                "--keep-data",
+                "--exe",
+                str(e2e_exe),
+            ],
+            check=True,
+        )
+
     if args.skip_release:
-        # Push now that the build succeeded (no full release to wait for).
+        # Push now that the build (and E2E check) succeeded (no full release to wait for).
         print(f"\nPushing version bump commit to origin/{branch}...")
         try:
             run_cmd(["git", "push", "origin", branch], check=True)
@@ -440,11 +467,11 @@ def main():
         print(f"\n[INFO] Skipped release.py (--skip-release). Run 'python scripts/release.py {formatted_new_ver}' manually when ready.")
         return
 
-    # 7. Run release.py (generates AI release notes and creates GitHub release)
-    print("\n=== Step 2/2: Running scripts/release.py ===")
+    # 8. Run release.py (generates AI release notes and creates GitHub release)
+    print("\n=== Step 3/3: Running scripts/release.py ===")
     run_cmd([sys.executable, str(PROJECT_ROOT / "scripts" / "release.py"), formatted_new_ver], check=True)
 
-    # 8. Push version bump commit only after the full release pipeline succeeds.
+    # 9. Push version bump commit only after the full release pipeline succeeds.
     print(f"\nPushing version bump commit to origin/{branch}...")
     try:
         run_cmd(["git", "push", "origin", branch], check=True)

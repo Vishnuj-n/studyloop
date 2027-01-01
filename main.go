@@ -18,6 +18,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 //go:embed all:frontend/dist
@@ -86,8 +87,10 @@ func main() {
 		}
 	}()
 
-	// Create an instance of the app structure
+	// Create an instance of the app structure and Wails v3 built-in notifications service
 	a := app.NewApp()
+	notifSvc := notifications.New()
+	app.SetNotificationService(a, notifSvc)
 
 	lockID := "8f4e2a1b-9c3d-4e5f-b6a7-1c2d3e4f5a6b"
 	var winOpts application.WindowsOptions
@@ -96,12 +99,24 @@ func main() {
 		if dataDir := os.Getenv("STUDYLOOP_WEBVIEW_DATA_DIR"); dataDir != "" {
 			winOpts.WebviewUserDataPath = dataDir
 		}
-		if args := strings.Fields(os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")); len(args) > 0 {
+		if args := strings.Fields(os.Getenv("STUDYLOOP_WEBVIEW_ARGS")); len(args) > 0 {
 			winOpts.AdditionalBrowserArgs = args
 		}
 	}
 
 	var mainWindow *application.WebviewWindow
+
+	notifSvc.OnNotificationResponse(func(result notifications.NotificationResult) {
+		if result.Error != nil {
+			utils.Warnf("[NOTIFICATIONS] Response error: %v", result.Error)
+			return
+		}
+		if mainWindow != nil {
+			mainWindow.UnMinimise()
+			mainWindow.Show()
+			mainWindow.Focus()
+		}
+	})
 
 	// Create application with options
 	wailsApp := application.New(application.Options{
@@ -125,17 +140,17 @@ func main() {
 		},
 		Services: []application.Service{
 			application.NewService(a),
+			application.NewService(notifSvc),
 		},
 	})
 
 	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:                  "Studyloop",
-		Width:                  1024,
-		Height:                 768,
-		StartState:             application.WindowStateMaximised,
-		BackgroundColour:       application.NewRGBA(249, 249, 251, 255),
-		OpenInspectorOnStartup: true,
-		URL:                    "/",
+		Title:            "Studyloop",
+		Width:            1024,
+		Height:           768,
+		StartState:       application.WindowStateMaximised,
+		BackgroundColour: application.NewRGBA(249, 249, 251, 255),
+		URL:              "/",
 	})
 
 	err := wailsApp.Run()

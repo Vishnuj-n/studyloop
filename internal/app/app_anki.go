@@ -34,6 +34,16 @@ type ankiExtensionOutput struct {
 	Error string `json:"error,omitempty"`
 }
 
+// isDialogCancelled reports whether a Wails v3 native file dialog error
+// represents the user dismissing the dialog (Cancel / Escape / Close).
+func isDialogCancelled(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "cancelled by user") || strings.Contains(msg, "canceled by user")
+}
+
 // SelectAnkiFile opens a native desktop file picker for .apkg / .colpkg files.
 func (a *App) SelectAnkiFile() map[string]interface{} {
 	wailsApp := application.Get()
@@ -45,6 +55,9 @@ func (a *App) SelectAnkiFile() map[string]interface{} {
 		AddFilter("Anki Packages (*.apkg, *.colpkg)", "*.apkg;*.colpkg").
 		PromptForSingleSelection()
 	if err != nil {
+		if isDialogCancelled(err) {
+			return map[string]interface{}{"canceled": true}
+		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}
 

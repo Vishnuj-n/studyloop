@@ -26,6 +26,7 @@ import {
   getReleaseNotes,
   openRepoURL,
   downloadAndApplyUpdate,
+  sendNativeNotification,
 } from './services/appApi'
 import { useToast } from './composables/useToast'
 import { playStudyChime } from './services/calendarService'
@@ -79,15 +80,20 @@ let schedulerTimeout = null
 function handleGlobalIngestionProgress(payload) {
   if (!payload || typeof payload !== 'object') return
   if (payload.status === 'draft_ready') {
-    showNotice(
-      'Deep Structured extraction complete! Click the book card or dashboard banner to review your chapter syllabus.',
-      'Extraction Complete'
-    )
+    const title = 'Extraction Complete'
+    const message =
+      'Deep Structured extraction complete! Click the book card or dashboard banner to review your chapter syllabus.'
+    showNotice(message, title)
+    sendNativeNotification(title, message).catch((err) => {
+      console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+    })
   } else if (payload.status === 'failed') {
-    showError(
-      `Extraction failed: ${payload.message || 'Error parsing PDF'}`,
-      'Extraction Error'
-    )
+    const title = 'Extraction Error'
+    const message = `Extraction failed: ${payload.message || 'Error parsing PDF'}`
+    showError(message, title)
+    sendNativeNotification(title, message).catch((err) => {
+      console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+    })
   }
 }
 
@@ -164,13 +170,18 @@ async function fireEvent(type, slotName = 'Study Window') {
   playStudyChime()
 
   if (type === 'start') {
+    const title = `${slotName} Started!`
+    const desc = 'Your scheduled study window has started. Time to work on your queue!'
     banner.value = {
       show: true,
       type: 'start',
-      title: `${slotName} Started!`,
-      desc: 'Your scheduled study window has started. Time to work on your queue!',
+      title,
+      desc,
       unfinishedCount: 0,
     }
+    sendNativeNotification(title, desc).catch((err) => {
+      console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+    })
   } else if (type === 'end') {
     let unfinishedCount = 0
     let readingCount = 0
@@ -203,23 +214,34 @@ async function fireEvent(type, slotName = 'Study Window') {
         desc,
         unfinishedCount,
       }
+      sendNativeNotification(`${slotName} is Up!`, desc).catch((err) => {
+        console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+      })
     } else if (fetchSuccess && unfinishedCount === 0) {
+      const desc = 'Great job! You finished all your study tasks for this session.'
       banner.value = {
         show: true,
         type: 'end',
         title: `${slotName} is Up!`,
-        desc: 'Great job! You finished all your study tasks for this session.',
+        desc,
         unfinishedCount: 0,
       }
+      sendNativeNotification(`${slotName} is Up!`, desc).catch((err) => {
+        console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+      })
     } else {
       // If unable to verify tasks, notify window has ended without false "all completed" congratulations
+      const desc = 'Your scheduled study window has ended.'
       banner.value = {
         show: true,
         type: 'end',
         title: `${slotName} is Up!`,
-        desc: 'Your scheduled study window has ended.',
+        desc,
         unfinishedCount: 0,
       }
+      sendNativeNotification(`${slotName} is Up!`, desc).catch((err) => {
+        console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+      })
     }
   }
 }
