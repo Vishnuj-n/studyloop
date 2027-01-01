@@ -19,12 +19,42 @@ import (
 	"ai-tutor/internal/study"
 )
 
-// newWorkflowTestApp wires a real SQLite test DB with a deterministic mock LLM
-// server that returns valid quiz, flashcard, and examiner grading JSON without
-// any network calls.
-func newWorkflowTestApp(t *testing.T, handler func(prompt string) string) (*App, *atomic.Int32) {
+// newWorkflowAppWithProviders wires a real SQLite test DB with the supplied
+// fast/heavy LLM providers so the exact same workflow suite can run against
+// either a deterministic mock HTTP server or live API providers.
+func newWorkflowAppWithProviders(t *testing.T, fastProvider, heavyProvider llm.LLMProvider) *App {
 	t.Helper()
 	initCleanTestDB(t)
+
+	uploadDir := t.TempDir()
+	notesDir := t.TempDir()
+	engine := retrieval.NewEngine(testRepo, nil)
+
+	app := &App{
+		ctx:               context.Background(),
+		repo:              testRepo,
+		fastLLMProvider:   fastProvider,
+		heavyLLMProvider:  heavyProvider,
+		scheduler:         scheduler.New(testRepo, scheduler.Dependencies{}),
+		notebookService:   notebook.NewService(uploadDir),
+		notebookUploadDir: uploadDir,
+		retrievalEngine:   engine,
+		aiReady:           true,
+	}
+	app.studyService = study.NewStudyService(study.Config{
+		Repo:             testRepo,
+		FastLLMProvider:  fastProvider,
+		HeavyLLMProvider: heavyProvider,
+		RetrievalEngine:  engine,
+		NotesDir:         notesDir,
+	})
+	return app
+}
+
+// newWorkflowTestApp wires a real SQLite test DB with a deterministic mock LLM
+// server that routes responses without any network calls.
+func newWorkflowTestApp(t *testing.T, handler func(prompt string) string) (*App, *atomic.Int32) {
+	t.Helper()
 
 	var calls atomic.Int32
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,27 +93,36 @@ func newWorkflowTestApp(t *testing.T, handler func(prompt string) string) (*App,
 	t.Setenv("LLM_MODEL", "test-workflow-model")
 
 	provider := llm.NewProvider(llm.LoadConfigFromEnvForPrefix(""))
-	uploadDir := t.TempDir()
-	engine := retrieval.NewEngine(testRepo, nil)
+	return newWorkflowAppWithProviders(t, provider, provider), &calls
+}
 
-	app := &App{
-		ctx:               context.Background(),
-		repo:              testRepo,
-		fastLLMProvider:   provider,
-		heavyLLMProvider:  provider,
-		scheduler:         scheduler.New(testRepo, scheduler.Dependencies{}),
-		notebookService:   notebook.NewService(uploadDir),
-		notebookUploadDir: uploadDir,
-		retrievalEngine:   engine,
-		aiReady:           true,
+func defaultWorkflowMockHandler(chunkID string) func(prompt string) string {
+	scoreCall := 0
+	return func(prompt string) string {
+		lower := strings.ToLower(prompt)
+		switch {
+		case strings.Contains(lower, "core_misconception") || strings.Contains(lower, "diagnostic ai tutor"):
+			return `{"core_misconception":"Confused fixed time quanta with priority queues.","golden_rule":"Round robin preempts every ready process after an equal time slice.","actionable_tip":"Trace a 3-process Gantt chart with quantum=2.","sub_concepts":[{"name":"Time Quantum","mastery_score":35,"status":"Vulnerable"}]}`
+		case strings.Contains(lower, "calibration") && strings.Contains(lower, "strengths"):
+			return `{"strengths":["Captures cyclic equal time slices"],"gaps":["Could mention preemption overhead"],"calibration":"Partially Clear","summary":"Solid intuition of round robin fairness."}`
+		case strings.Contains(lower, "flashcard"):
+			return flashcardJSON(2, chunkID)
+		case strings.Contains(lower, "wrong answers") || strings.Contains(lower, "socratic"):
+			return "Round robin prevents starvation by preempting each process after its fixed time quantum. How would fairness change if the quantum were infinite?"
+		case strings.Contains(lower, "correct_answer") || strings.Contains(lower, "multiple-choice") || strings.Contains(lower, "\"questions\""):
+			return questionJSON(2, chunkID)
+		case strings.Contains(lower, "quiz"):
+			return questionJSON(2, chunkID)
+		case strings.Contains(lower, "study note") || strings.Contains(lower, "notes"):
+			return "## Round Robin Scheduling\n\nEach ready process receives an equal fixed time quantum in cyclic order before preemption."
+		default:
+			scoreCall++
+			if scoreCall == 1 {
+				return `{"score":5,"feedback":"Partial explanation; missing time quantum trade-off."}`
+			}
+			return `{"score":9,"feedback":"Clear explanation after follow-up prompt."}`
+		}
 	}
-	app.studyService = study.NewStudyService(study.Config{
-		Repo:             testRepo,
-		FastLLMProvider:  provider,
-		HeavyLLMProvider: provider,
-		RetrievalEngine:  engine,
-	})
-	return app, &calls
 }
 
 func seedWorkflowReadingTask(t *testing.T, app *App, nbID, topicID, readingTaskID, mode string) {
@@ -94,6 +133,9 @@ func seedWorkflowReadingTask(t *testing.T, app *App, nbID, topicID, readingTaskI
 	if err := testRepo.CreateNotebook(nbID, "Workflow Notebook", "/tmp/"+nbID+".pdf", "pdf", topicID, "", 10, ""); err != nil {
 		t.Fatalf("CreateNotebook: %v", err)
 	}
+	if _, err := testRepo.ExecForTest("UPDATE notebooks SET indexing_status = 'READY' WHERE id = ?", nbID); err != nil {
+		t.Fatalf("set notebook indexing_status READY: %v", err)
+	}
 	if err := testRepo.LinkNotebookTopics(nbID, []string{topicID}); err != nil {
 		t.Fatalf("LinkNotebookTopics: %v", err)
 	}
@@ -103,8 +145,8 @@ func seedWorkflowReadingTask(t *testing.T, app *App, nbID, topicID, readingTaskI
 		}
 	}
 	chunkID := "chunk-" + nbID + "-1"
-	chunkText := "Round robin scheduling allocates equal fixed time quanta to each ready process in cyclic order."
-	if err := testRepo.CreateChunk(chunkID, topicID, chunkText, 20, 1); err != nil {
+	chunkText := "Round robin scheduling allocates equal fixed time quanta to each ready process in cyclic order. When a process's time quantum expires, it is preempted and placed at the back of the ready queue, preventing starvation."
+	if err := testRepo.CreateChunk(chunkID, topicID, chunkText, 35, 1); err != nil {
 		t.Fatalf("CreateChunk: %v", err)
 	}
 	if err := testRepo.LinkChunksToNotebook(nbID, []string{chunkID}); err != nil {
@@ -129,25 +171,20 @@ func seedWorkflowReadingTask(t *testing.T, app *App, nbID, topicID, readingTaskI
 	}
 }
 
-func TestWorkflow_StandardReadingQuizFlashcardsReview(t *testing.T) {
-	app, llmCalls := newWorkflowTestApp(t, func(prompt string) string {
-		lower := strings.ToLower(prompt)
-		chunkID := "chunk-wf-quiz-1"
-		switch {
-		case strings.Contains(lower, "flashcard"):
-			return flashcardJSON(2, chunkID)
-		case strings.Contains(lower, "quiz"):
-			return questionJSON(2, chunkID)
-		default:
-			return `{"score":8,"feedback":"ok"}`
+func wrongOptionForQuestion(q models.QuizTaskQuestion) string {
+	for _, opt := range q.Options {
+		if strings.TrimSpace(opt) != "" && !strings.EqualFold(strings.TrimSpace(opt), strings.TrimSpace(q.CorrectAnswer)) {
+			return opt
 		}
-	})
+	}
+	return "WRONG_OPTION"
+}
 
-	const (
-		nbID          = "wf-quiz"
-		topicID       = "topic-wf-quiz"
-		readingTaskID = "task-read-wf-quiz"
-	)
+func runWorkflowStandardQuizFlashcardsReview(t *testing.T, app *App, prefix string) {
+	t.Helper()
+	nbID := prefix + "-quiz"
+	topicID := "topic-" + prefix + "-quiz"
+	readingTaskID := "task-read-" + prefix + "-quiz"
 	seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
 
 	// 1. Complete reading -> generates QUIZ task via LLM and transitions queue.
@@ -159,10 +196,6 @@ func TestWorkflow_StandardReadingQuizFlashcardsReview(t *testing.T) {
 	if !ok || quizTaskID == "" {
 		t.Fatalf("expected non-empty quiz_task_id, got %#v", completeResp)
 	}
-	if llmCalls.Load() == 0 {
-		t.Fatalf("expected LLM call to synthesize quiz questions")
-	}
-
 	readingTask, err := testRepo.GetTaskByID(readingTaskID)
 	if err != nil {
 		t.Fatalf("GetTaskByID(reading): %v", err)
@@ -186,6 +219,7 @@ func TestWorkflow_StandardReadingQuizFlashcardsReview(t *testing.T) {
 	if len(payload.Questions) == 0 {
 		t.Fatalf("expected generated quiz questions, got 0")
 	}
+	t.Logf("generated %d quiz questions", len(payload.Questions))
 
 	answers := make([]models.QuizAnswer, 0, len(payload.Questions))
 	for _, q := range payload.Questions {
@@ -218,6 +252,7 @@ func TestWorkflow_StandardReadingQuizFlashcardsReview(t *testing.T) {
 	if cardCount == 0 {
 		t.Fatalf("expected generated flashcards persisted in fsrs_cards, got 0")
 	}
+	t.Logf("persisted %d flashcards in fsrs_cards", cardCount)
 
 	// 4. Make generated cards due and complete a full FSRS review session.
 	past := time.Now().Unix() - 3600
@@ -254,21 +289,11 @@ func TestWorkflow_StandardReadingQuizFlashcardsReview(t *testing.T) {
 	}
 }
 
-func TestWorkflow_ExaminerOnlyReadingAndWrittenAssessment(t *testing.T) {
-	scoreCall := 0
-	app, llmCalls := newWorkflowTestApp(t, func(prompt string) string {
-		scoreCall++
-		if scoreCall == 1 {
-			return `{"score":5,"feedback":"Partial explanation; missing time quantum trade-off."}`
-		}
-		return `{"score":9,"feedback":"Clear explanation after follow-up prompt."}`
-	})
-
-	const (
-		nbID          = "wf-examiner"
-		topicID       = "topic-wf-examiner"
-		readingTaskID = "task-read-wf-examiner"
-	)
+func runWorkflowExaminerOnlyWrittenAssessment(t *testing.T, app *App, prefix string, llmCalls *atomic.Int32) {
+	t.Helper()
+	nbID := prefix + "-examiner"
+	topicID := "topic-" + prefix + "-examiner"
+	readingTaskID := "task-read-" + prefix + "-examiner"
 	seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "examiner_only")
 
 	// 1. Complete reading in examiner_only mode -> zero LLM calls, inserts examiner task.
@@ -276,8 +301,8 @@ func TestWorkflow_ExaminerOnlyReadingAndWrittenAssessment(t *testing.T) {
 	if errVal, hasErr := completeResp["error"]; hasErr {
 		t.Fatalf("CompleteReading(examiner_only) failed: %v", errVal)
 	}
-	if got := llmCalls.Load(); got != 0 {
-		t.Fatalf("expected 0 LLM calls when completing reading in examiner_only mode, got %d", got)
+	if llmCalls != nil && llmCalls.Load() != 0 {
+		t.Fatalf("expected 0 LLM calls when completing reading in examiner_only mode, got %d", llmCalls.Load())
 	}
 	examinerTaskID, ok := completeResp["quiz_task_id"].(string)
 	if !ok || examinerTaskID == "" {
@@ -309,27 +334,23 @@ func TestWorkflow_ExaminerOnlyReadingAndWrittenAssessment(t *testing.T) {
 		t.Fatalf("expected questionID from CreateInstantExamQuestion, got %#v", qResp)
 	}
 
-	// 3. Initial answer + follow-up answer -> both rows persisted in written_answers.
+	// 3. Initial answer + follow-up answer -> both rows persisted in written_user_answers.
 	initResp := app.ScoreShortAnswer(questionID, "It cycles through processes.")
 	if errVal, hasErr := initResp["error"]; hasErr {
 		t.Fatalf("ScoreShortAnswer failed: %v", errVal)
 	}
-	if initResp["score"] != 5 {
-		t.Fatalf("expected initial score=5, got %#v", initResp["score"])
-	}
+	t.Logf("initial score=%v", initResp["score"])
 
 	followResp := app.ScoreShortAnswerFollowUp(
 		questionID,
 		"It cycles through processes.",
-		"Each process receives a fixed time quantum before preemption.",
+		"Each ready process receives a fixed time quantum in cyclic order before preemption.",
 		"What mechanism limits each process's CPU turn?",
 	)
 	if errVal, hasErr := followResp["error"]; hasErr {
 		t.Fatalf("ScoreShortAnswerFollowUp failed: %v", errVal)
 	}
-	if followResp["score"] != 9 {
-		t.Fatalf("expected follow-up score=9, got %#v", followResp["score"])
-	}
+	t.Logf("follow-up score=%v", followResp["score"])
 
 	var answerCount int
 	if err := testRepo.QueryRowForTest("SELECT COUNT(*) FROM written_user_answers WHERE written_question_id = ?", questionID).Scan(&answerCount); err != nil {
@@ -339,16 +360,16 @@ func TestWorkflow_ExaminerOnlyReadingAndWrittenAssessment(t *testing.T) {
 		t.Fatalf("expected 2 written_user_answers rows (initial + follow_up), got %d", answerCount)
 	}
 
-	// 4. Complete examiner task -> preserves unassisted initial score (50) and completes task.
+	// 4. Complete examiner task -> preserves unassisted initial score and completes task.
 	doneResp := app.CompleteExaminerTask(examinerTaskID, questionID)
 	if errVal, hasErr := doneResp["error"]; hasErr {
 		t.Fatalf("CompleteExaminerTask failed: %v", errVal)
 	}
-	if doneResp["initial_score"] != 50 || doneResp["score"] != 50 {
-		t.Fatalf("expected unassisted initial score=50 preserved, got %#v", doneResp)
+	if doneResp["is_assisted"] != true {
+		t.Fatalf("expected is_assisted=true, got %#v", doneResp)
 	}
-	if doneResp["follow_up_score"] != 90 || doneResp["is_assisted"] != true {
-		t.Fatalf("expected follow_up_score=90 and is_assisted=true, got %#v", doneResp)
+	if doneResp["initial_score"] != doneResp["score"] {
+		t.Fatalf("expected preserved initial score=%v to match score=%v", doneResp["initial_score"], doneResp["score"])
 	}
 	doneTask, err := testRepo.GetTaskByID(examinerTaskID)
 	if err != nil {
@@ -357,4 +378,276 @@ func TestWorkflow_ExaminerOnlyReadingAndWrittenAssessment(t *testing.T) {
 	if doneTask.Status != models.StudyTaskStatusCompleted {
 		t.Fatalf("expected examiner task COMPLETED, got %s", doneTask.Status)
 	}
+}
+
+func runWorkflowFastFlowFailedQuizSocraticRescue(t *testing.T, app *App, prefix string) {
+	t.Helper()
+	if _, err := testRepo.ExecForTest("UPDATE user_settings SET default_remedial_strategy = ? WHERE id = 1", "FAST"); err != nil {
+		t.Fatalf("set strategy FAST: %v", err)
+	}
+
+	nbID := prefix + "-fast"
+	topicID := "topic-" + prefix + "-fast"
+	readingTaskID := "task-read-" + prefix + "-fast"
+	seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
+
+	completeResp := app.CompleteReading(readingTaskID, 0)
+	if errVal, hasErr := completeResp["error"]; hasErr {
+		t.Fatalf("CompleteReading failed: %v", errVal)
+	}
+	quizTaskID := completeResp["quiz_task_id"].(string)
+	if resp := app.ActivateTask(quizTaskID); resp["error"] != nil {
+		t.Fatalf("ActivateTask(quiz): %v", resp["error"])
+	}
+	quizTask, err := testRepo.GetTaskByID(quizTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(quiz): %v", err)
+	}
+	var payload models.QuizTaskPayload
+	if err := json.Unmarshal([]byte(quizTask.PayloadJSON), &payload); err != nil {
+		t.Fatalf("unmarshal quiz payload: %v", err)
+	}
+	if len(payload.Questions) == 0 {
+		t.Fatalf("expected quiz questions, got 0")
+	}
+
+	// Submit all wrong answers to trigger FAST remedial flow.
+	wrongAnswers := make([]models.QuizAnswer, 0, len(payload.Questions))
+	for _, q := range payload.Questions {
+		wrongAnswers = append(wrongAnswers, models.QuizAnswer{
+			QuestionID: q.ID,
+			Selected:   wrongOptionForQuestion(q),
+		})
+	}
+	submitResp := app.SubmitQuizAttemptWithReflection(quizTaskID, wrongAnswers, "")
+	result := mustExtractQuizResult(t, submitResp)
+	if result.Passed {
+		t.Fatalf("expected failed quiz result, got %#v", result)
+	}
+	if result.RereadTaskID != "" {
+		t.Fatalf("FAST flow must skip REREAD task, got %q", result.RereadTaskID)
+	}
+
+	// Verify SOCRATIC_REMEDIAL task created and NO REREAD task in DB.
+	var socraticTaskID string
+	if err := testRepo.QueryRowForTest(
+		"SELECT id FROM study_queue WHERE topic_id = ? AND task_type = ? AND status = ? LIMIT 1",
+		topicID, models.StudyTaskTypeSocraticRemedial, models.StudyTaskStatusPending,
+	).Scan(&socraticTaskID); err != nil || socraticTaskID == "" {
+		t.Fatalf("expected pending SOCRATIC_REMEDIAL task, err=%v", err)
+	}
+	pendingRereads, err := testRepo.CountTasksByTopicTypeAndStatus(topicID, string(models.StudyTaskTypeReread), string(models.StudyTaskStatusPending))
+	if err != nil || pendingRereads != 0 {
+		t.Fatalf("expected 0 pending REREAD tasks in FAST flow, got %d (err=%v)", pendingRereads, err)
+	}
+
+	// Activate SOCRATIC_REMEDIAL and run a 2-turn Socratic tutor conversation.
+	if resp := app.ActivateTask(socraticTaskID); resp["error"] != nil {
+		t.Fatalf("ActivateTask(socratic): %v", resp["error"])
+	}
+	turn1 := app.AskSocratic(nbID, topicID, "__START__", nil)
+	if errVal, hasErr := turn1["error"]; hasErr {
+		t.Fatalf("AskSocratic turn 1 failed: %v", errVal)
+	}
+	reply1 := strings.TrimSpace(fmt.Sprint(turn1["answer"]))
+	if reply1 == "" || reply1 == "<nil>" {
+		t.Fatalf("expected non-empty Socratic reply on turn 1, got %#v", turn1)
+	}
+	t.Logf("socratic turn1 len=%d", len(reply1))
+
+	history := []map[string]string{
+		{"role": "assistant", "content": reply1},
+	}
+	turn2 := app.AskSocratic(nbID, topicID, "It gives each process a fixed time slice before switching.", history)
+	if errVal, hasErr := turn2["error"]; hasErr {
+		t.Fatalf("AskSocratic turn 2 failed: %v", errVal)
+	}
+	reply2 := strings.TrimSpace(fmt.Sprint(turn2["answer"]))
+	if reply2 == "" || reply2 == "<nil>" {
+		t.Fatalf("expected non-empty Socratic reply on turn 2, got %#v", turn2)
+	}
+	t.Logf("socratic turn2 len=%d", len(reply2))
+
+	// Complete rescue -> completes SOCRATIC_REMEDIAL and queues re-quiz task.
+	rescueResp := app.CompleteRescue(socraticTaskID)
+	if errVal, hasErr := rescueResp["error"]; hasErr {
+		t.Fatalf("CompleteRescue failed: %v", errVal)
+	}
+	reQuizID := fmt.Sprint(rescueResp["quiz_task_id"])
+	if reQuizID == "" || reQuizID == "<nil>" {
+		t.Fatalf("expected re-quiz task ID from CompleteRescue, got %#v", rescueResp)
+	}
+	socraticTask, err := testRepo.GetTaskByID(socraticTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(socratic): %v", err)
+	}
+	if socraticTask.Status != models.StudyTaskStatusCompleted {
+		t.Fatalf("expected SOCRATIC_REMEDIAL COMPLETED, got %s", socraticTask.Status)
+	}
+}
+
+func runWorkflowClassicFlowFailedQuizRereadAndDiagnosis(t *testing.T, app *App, prefix string) {
+	t.Helper()
+	if _, err := testRepo.ExecForTest("UPDATE user_settings SET default_remedial_strategy = ? WHERE id = 1", "CLASSIC"); err != nil {
+		t.Fatalf("set strategy CLASSIC: %v", err)
+	}
+
+	nbID := prefix + "-classic"
+	topicID := "topic-" + prefix + "-classic"
+	readingTaskID := "task-read-" + prefix + "-classic"
+	seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
+
+	completeResp := app.CompleteReading(readingTaskID, 0)
+	if errVal, hasErr := completeResp["error"]; hasErr {
+		t.Fatalf("CompleteReading failed: %v", errVal)
+	}
+	quizTaskID := completeResp["quiz_task_id"].(string)
+	if resp := app.ActivateTask(quizTaskID); resp["error"] != nil {
+		t.Fatalf("ActivateTask(quiz): %v", resp["error"])
+	}
+	quizTask, err := testRepo.GetTaskByID(quizTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(quiz): %v", err)
+	}
+	var payload models.QuizTaskPayload
+	if err := json.Unmarshal([]byte(quizTask.PayloadJSON), &payload); err != nil {
+		t.Fatalf("unmarshal quiz payload: %v", err)
+	}
+	if len(payload.Questions) == 0 {
+		t.Fatalf("expected quiz questions, got 0")
+	}
+
+	wrongAnswers := make([]models.QuizAnswer, 0, len(payload.Questions))
+	for _, q := range payload.Questions {
+		wrongAnswers = append(wrongAnswers, models.QuizAnswer{
+			QuestionID: q.ID,
+			Selected:   wrongOptionForQuestion(q),
+		})
+	}
+	submitResp := app.SubmitQuizAttemptWithReflection(quizTaskID, wrongAnswers, "")
+	result := mustExtractQuizResult(t, submitResp)
+	if result.Passed {
+		t.Fatalf("expected failed quiz result, got %#v", result)
+	}
+	if result.RereadTaskID == "" {
+		t.Fatalf("CLASSIC flow must insert REREAD task, got empty RereadTaskID")
+	}
+	pendingRereads, err := testRepo.CountTasksByTopicTypeAndStatus(topicID, string(models.StudyTaskTypeReread), string(models.StudyTaskStatusPending))
+	if err != nil || pendingRereads != 1 {
+		t.Fatalf("expected 1 pending REREAD task in CLASSIC flow, got %d (err=%v)", pendingRereads, err)
+	}
+
+	// Run LLM root-cause failure diagnosis for the missed question.
+	q0 := payload.Questions[0]
+	failedJSON, err := json.Marshal([]models.FailedQuestionDetail{
+		{
+			Prompt:        q0.Prompt,
+			UserAnswer:    wrongAnswers[0].Selected,
+			CorrectAnswer: q0.CorrectAnswer,
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal failed questions: %v", err)
+	}
+	diagResp := app.AnalyzeQuizFailure(nbID, topicID, 1, 2, string(failedJSON), true)
+	if errVal, hasErr := diagResp["error"]; hasErr {
+		t.Fatalf("AnalyzeQuizFailure failed: %v", errVal)
+	}
+	diag, ok := diagResp["result"].(*models.QuizDiagnosticResult)
+	if !ok || diag == nil || strings.TrimSpace(diag.CoreMisconception) == "" {
+		t.Fatalf("expected non-empty QuizDiagnosticResult from AnalyzeQuizFailure, got %#v", diagResp)
+	}
+	t.Logf("diagnostic core_misconception=%q", diag.CoreMisconception)
+}
+
+func runWorkflowFeynmanReflectionAndStudyNotes(t *testing.T, app *App, prefix string) {
+	t.Helper()
+	nbID := prefix + "-feynman"
+	topicID := "topic-" + prefix + "-feynman"
+	readingTaskID := "task-read-" + prefix + "-feynman"
+	seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
+
+	completeResp := app.CompleteReading(readingTaskID, 0)
+	if errVal, hasErr := completeResp["error"]; hasErr {
+		t.Fatalf("CompleteReading failed: %v", errVal)
+	}
+	quizTaskID := completeResp["quiz_task_id"].(string)
+	if resp := app.ActivateTask(quizTaskID); resp["error"] != nil {
+		t.Fatalf("ActivateTask(quiz): %v", resp["error"])
+	}
+	quizTask, err := testRepo.GetTaskByID(quizTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(quiz): %v", err)
+	}
+	var payload models.QuizTaskPayload
+	if err := json.Unmarshal([]byte(quizTask.PayloadJSON), &payload); err != nil {
+		t.Fatalf("unmarshal quiz payload: %v", err)
+	}
+	if len(payload.Questions) == 0 {
+		t.Fatalf("expected quiz questions, got 0")
+	}
+
+	answers := make([]models.QuizAnswer, 0, len(payload.Questions))
+	for _, q := range payload.Questions {
+		answers = append(answers, models.QuizAnswer{
+			QuestionID: q.ID,
+			Selected:   q.CorrectAnswer,
+		})
+	}
+	reflection := "Round robin gives every ready process the same fixed time quantum in cyclic order and preempts it when the slice expires so no process starves."
+	submitResp := app.SubmitQuizAttemptWithReflection(quizTaskID, answers, reflection)
+	result := mustExtractQuizResult(t, submitResp)
+	if !result.Passed {
+		t.Fatalf("expected passing quiz result, got %#v", result)
+	}
+	if result.ReflectionFeedback == nil {
+		t.Fatalf("expected ReflectionFeedback when reflectionText is provided, got nil")
+	}
+	if strings.TrimSpace(result.ReflectionFeedback.Calibration) == "" {
+		t.Fatalf("expected non-empty Feynman calibration, got %#v", result.ReflectionFeedback)
+	}
+	t.Logf("feynman calibration=%q", result.ReflectionFeedback.Calibration)
+
+	// Generate and verify range study note persists in SQLite.
+	noteResp := app.GenerateStudyNoteForRange(topicID, nbID, 1, 2)
+	if errVal, hasErr := noteResp["error"]; hasErr {
+		t.Fatalf("GenerateStudyNoteForRange failed: %v", errVal)
+	}
+	savedResp := app.GetStudyNoteForRange(topicID, 1, 2)
+	if errVal, hasErr := savedResp["error"]; hasErr {
+		t.Fatalf("GetStudyNoteForRange failed: %v", errVal)
+	}
+	note, ok := savedResp["note"].(*models.TopicStudyNote)
+	if !ok || note == nil || strings.TrimSpace(note.Content) == "" {
+		t.Fatalf("expected persisted study note content, got %#v", savedResp)
+	}
+	t.Logf("persisted study note len=%d", len(note.Content))
+}
+
+func TestWorkflow_StandardReadingQuizFlashcardsReview(t *testing.T) {
+	app, llmCalls := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-wf-quiz-1"))
+	runWorkflowStandardQuizFlashcardsReview(t, app, "wf")
+	if llmCalls.Load() == 0 {
+		t.Fatalf("expected LLM calls during standard quiz + flashcard flow")
+	}
+}
+
+func TestWorkflow_ExaminerOnlyReadingAndWrittenAssessment(t *testing.T) {
+	app, llmCalls := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-wf-examiner-1"))
+	runWorkflowExaminerOnlyWrittenAssessment(t, app, "wf", llmCalls)
+}
+
+func TestWorkflow_FastFlowFailedQuizSocraticRescue(t *testing.T) {
+	app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-wf-fast-1"))
+	runWorkflowFastFlowFailedQuizSocraticRescue(t, app, "wf")
+}
+
+func TestWorkflow_ClassicFlowFailedQuizRereadAndDiagnosis(t *testing.T) {
+	app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-wf-classic-1"))
+	runWorkflowClassicFlowFailedQuizRereadAndDiagnosis(t, app, "wf")
+}
+
+func TestWorkflow_FeynmanReflectionAndStudyNotes(t *testing.T) {
+	app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-wf-feynman-1"))
+	runWorkflowFeynmanReflectionAndStudyNotes(t, app, "wf")
 }
