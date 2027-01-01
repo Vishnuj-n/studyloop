@@ -351,6 +351,20 @@ func InitSchema(tx *sql.Tx) error {
 			opened BOOLEAN NOT NULL DEFAULT 0,
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
+
+		`CREATE TABLE IF NOT EXISTS runtime_diagnostics (
+			fingerprint TEXT PRIMARY KEY,
+			kind TEXT NOT NULL DEFAULT 'error',
+			level TEXT NOT NULL DEFAULT 'ERROR',
+			source TEXT NOT NULL DEFAULT 'backend',
+			component TEXT NOT NULL DEFAULT '',
+			message TEXT NOT NULL,
+			sample_details TEXT NOT NULL DEFAULT '',
+			count INTEGER NOT NULL DEFAULT 1,
+			first_seen_at INTEGER NOT NULL,
+			last_seen_at INTEGER NOT NULL,
+			resolved INTEGER NOT NULL DEFAULT 0
+		)`,
 	}
 
 	// Execute all table creation statements
@@ -403,6 +417,7 @@ func InitSchema(tx *sql.Tx) error {
 		`CREATE INDEX IF NOT EXISTS idx_manual_flashcards_notebook_id ON manual_flashcards(notebook_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_analytics_events_synced ON analytics_events(synced)`,
 		`CREATE INDEX IF NOT EXISTS idx_pending_loot_boxes_opened ON pending_loot_boxes(opened, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_runtime_diagnostics_kind_last_seen ON runtime_diagnostics(kind, resolved, last_seen_at DESC)`,
 	}
 
 	for _, stmt := range indexes {

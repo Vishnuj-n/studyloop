@@ -234,12 +234,15 @@ func (a *App) SubmitQuizAttemptWithReflection(taskID string, answers []models.Qu
 		ReflectionText: reflectionText,
 	})
 	if err != nil {
+		a.recordFlowAudit("ERROR", "quiz_submit", "Quiz submission failed", fmt.Sprintf("taskID=%s err=%v", taskID, err))
 		return mapTaskError(err)
 	}
 	result := transitionRes.QuizResult
 	if result == nil {
+		a.recordFlowAudit("ERROR", "quiz_submit", "Quiz result missing after transition", fmt.Sprintf("taskID=%s", taskID))
 		return map[string]interface{}{"error": "quiz result missing"}
 	}
+	a.recordFlowAudit("INFO", "quiz_submit", "Quiz attempt submitted", fmt.Sprintf("taskID=%s score=%d passed=%t", taskID, result.Score, result.Passed))
 	return map[string]interface{}{
 		"result":  *result,
 		"rewards": transitionRes.Rewards,
@@ -269,12 +272,18 @@ func (a *App) GenerateFlashcards(taskID string) map[string]interface{} {
 
 	cardCount, err := a.studyService.GenerateFlashcardsAfterQuiz(task.NotebookID, task.TopicID, task.StartPage, task.EndPage)
 	if err != nil {
+		a.recordFlowAudit("ERROR", "flashcard_save", "Flashcard generation failed", fmt.Sprintf("taskID=%s topicID=%s err=%v", taskID, task.TopicID, err))
 		utils.Warnf("[FLASHCARD_PIPELINE] flashcard_generation_failed taskID=%s reason=%v", taskID, err)
 		if ensureErr := repo.EnsurePendingFlashcardGenerateTask(task.NotebookID, task.TopicID, task.StartPage, task.EndPage, task.Title); ensureErr != nil {
 			utils.Warnf("[FLASHCARD_PIPELINE] failed to insert FLASHCARD_GENERATE retry task: %v", ensureErr)
 			return map[string]interface{}{"error": fmt.Sprintf("failed to generate flashcards: %v; failed to insert retry task: %v", err, ensureErr)}
 		}
 		return map[string]interface{}{"error": "failed to generate flashcards: " + err.Error()}
+	}
+	if cardCount == 0 {
+		a.recordFlowAudit("WARN", "flashcard_save", "Flashcard generation persisted 0 cards", fmt.Sprintf("taskID=%s topicID=%s notebookID=%s", taskID, task.TopicID, task.NotebookID))
+	} else {
+		a.recordFlowAudit("INFO", "flashcard_save", "Flashcards persisted after quiz", fmt.Sprintf("taskID=%s topicID=%s cards=%d", taskID, task.TopicID, cardCount))
 	}
 
 	transitionRes, transitionErr := a.studyService.TransitionTask(context.Background(), studypkg.TransitionRequest{

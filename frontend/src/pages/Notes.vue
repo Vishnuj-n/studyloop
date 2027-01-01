@@ -1475,7 +1475,8 @@ function closeAddNoteCard() {
 
 async function saveNewNote() {
   const topicID = selectedTopicID.value
-  if (!topicID || slotsError.value || loadingSlots.value || savingNewNote.value) return
+  if (!topicID || slotsError.value) return
+  if (loadingSlots.value || savingNewNote.value) return
   const content = newNoteBuffer.value.trim()
   if (!content) {
     errorMsg.value = 'Please enter note content.'

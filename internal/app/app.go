@@ -118,7 +118,7 @@ func initLogging() {
 	}
 }
 
-func (a *App) initIndexQueue(ctx context.Context, repo *db.Repository) {
+func (a *App) initIndexQueue(repo *db.Repository) {
 	a.aiMutex.Lock()
 	emb := a.embedder
 	if emb == nil {
@@ -168,6 +168,7 @@ func (a *App) startup(ctx context.Context) {
 
 	// Initialize the structured logging pipeline first using the resolved app data directory
 	initLogging()
+	a.initDiagnosticHook()
 
 	boot, err := runtime.Bootstrap(ctx)
 	if err != nil {
@@ -211,7 +212,7 @@ func (a *App) startup(ctx context.Context) {
 	a.aiInitError = boot.AiInitError
 	a.aiMutex.Unlock()
 
-	a.initIndexQueue(ctx, boot.Repo)
+	a.initIndexQueue(boot.Repo)
 
 	// Warm up RAG assets and ONNX embedder silently in background if RAG is enabled
 	go a.warmAIBackground()
@@ -1019,5 +1020,6 @@ func (a *App) LogClientError(source, message, stack string) {
 		stack = stack[:maxClientErrorStackLen] + "...(truncated)"
 	}
 	utils.Errorf("[CLIENT_ERROR] source=%s message=%s stack=%s", source, message, stack)
+	a.RecordClientDiagnostic("error", "ERROR", source, message, stack)
 	telemetry.SendErrorEvent(a.getRepoDirect(), getAppVersion(), source)
 }

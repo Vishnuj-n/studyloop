@@ -110,9 +110,9 @@ func defaultWorkflowMockHandler(chunkID string) func(prompt string) string {
 		case strings.Contains(lower, "wrong answers") || strings.Contains(lower, "socratic"):
 			return "Round robin prevents starvation by preempting each process after its fixed time quantum. How would fairness change if the quantum were infinite?"
 		case strings.Contains(lower, "correct_answer") || strings.Contains(lower, "multiple-choice") || strings.Contains(lower, "\"questions\""):
-			return questionJSON(2, chunkID)
+			return questionJSON(3, chunkID)
 		case strings.Contains(lower, "quiz"):
-			return questionJSON(2, chunkID)
+			return questionJSON(3, chunkID)
 		case strings.Contains(lower, "study note") || strings.Contains(lower, "notes"):
 			return "## Round Robin Scheduling\n\nEach ready process receives an equal fixed time quantum in cyclic order before preemption."
 		default:

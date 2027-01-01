@@ -595,6 +595,30 @@ CREATE INDEX idx_pending_loot_boxes_opened ON pending_loot_boxes(opened, created
 - `study_profiles` own `notebooks` (via `profile_id`) + selected as active profile in `user_settings`.
 - `llm_settings` referenced by application code at runtime to configure model providers per tier.
 
+### `runtime_diagnostics`
+
+Persisted runtime observability records (deduplicated recurring errors, warnings, failed Wails3 RPC calls, and critical flow/DB-write audit events). Capped to 500 issue rows and 300 flow audit rows.
+
+| Field | Type | Description |
+|---|---|---|
+| `fingerprint` | TEXT PRIMARY KEY | Normalized SHA-256 prefix for deduplicating recurring issues |
+| `kind` | TEXT NOT NULL DEFAULT 'error' | `error`, `warning`, `rpc_error`, or `flow_audit` |
+| `level` | TEXT NOT NULL DEFAULT 'ERROR' | `INFO`, `WARN`, or `ERROR` |
+| `source` | TEXT NOT NULL DEFAULT 'backend' | `backend`, `frontend`, `rpc`, `queue`, `rag`, or `db_audit` |
+| `component` | TEXT NOT NULL DEFAULT '' | Subsystem, method, or flow identifier |
+| `message` | TEXT NOT NULL | Error or audit summary message |
+| `sample_details` | TEXT NOT NULL DEFAULT '' | Latest stack trace or contextual payload (truncated to 4 KB) |
+| `count` | INTEGER NOT NULL DEFAULT 1 | Number of occurrences matching this fingerprint |
+| `first_seen_at` | INTEGER NOT NULL | Unix timestamp (ms) of first occurrence |
+| `last_seen_at` | INTEGER NOT NULL | Unix timestamp (ms) of most recent occurrence |
+| `resolved` | INTEGER NOT NULL DEFAULT 0 | `0` = active, `1` = resolved (auto-resets to `0` if it recurs) |
+
+**Indexes**
+
+```sql
+CREATE INDEX idx_runtime_diagnostics_kind_last_seen ON runtime_diagnostics(kind, resolved, last_seen_at DESC);
+```
+
 ## Legacy Terms Removed From Current Schema
 
 Live schema no longer uses legacy table names. Mapping (old → current):

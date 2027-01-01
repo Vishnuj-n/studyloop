@@ -43,7 +43,14 @@
         >
           <div class="rail-item-top">
             <span class="rail-item-title">{{ cat.label }}</span>
-            <span v-if="searchQuery && categoryMatches[cat.id]" class="match-badge">
+            <span
+              v-if="cat.id === 'observability' && unresolvedErrorCount > 0"
+              class="obs-rail-badge"
+              :title="`${unresolvedErrorCount} unresolved runtime issues`"
+            >
+              {{ unresolvedErrorCount > 99 ? '99+' : unresolvedErrorCount }}
+            </span>
+            <span v-else-if="searchQuery && categoryMatches[cat.id]" class="match-badge">
               Match
             </span>
           </div>
@@ -245,7 +252,21 @@
           </header>
 
           <div class="pane-body">
-            <SettingsDeveloperPanel />
+            <SettingsDeveloperPanel @open-observability="activeCategory = 'observability'" />
+          </div>
+        </div>
+
+        <!-- Observability Category (Dev Mode only) -->
+        <div v-if="devModeEnabled" v-show="activeCategory === 'observability'" class="category-pane">
+          <header class="pane-header">
+            <h2>Observability</h2>
+            <p class="pane-subtitle">
+              Runtime error tracking, recurring issues, failed Wails3 RPC calls, flow audits, health checks, and log tailing.
+            </p>
+          </header>
+
+          <div class="pane-body">
+            <ObservabilityPanel :active="activeCategory === 'observability'" />
           </div>
         </div>
       </div>
@@ -316,8 +337,11 @@ import SettingsTextbooksPanel from '../components/SettingsTextbooksPanel.vue'
 import SettingsProfileModal from '../components/SettingsProfileModal.vue'
 import SettingsRagModal from '../components/SettingsRagModal.vue'
 import SettingsDeveloperPanel from '../components/SettingsDeveloperPanel.vue'
+import ObservabilityPanel from '../features/observability/ObservabilityPanel.vue'
+import { useDevMode } from '../features/observability/useDevMode'
 
 const route = useRoute()
+const { devModeEnabled, unresolvedErrorCount, refreshErrorBadge } = useDevMode()
 
 const categories = [
   {
@@ -362,6 +386,13 @@ const categories = [
     desc: 'Diagnostics, reading history & dev logs',
     keywords: ['developer', 'dev', 'diagnostics', 'logs', 'history', 'debug', 'vector db', 'tasks', 'reading history']
   },
+  {
+    id: 'observability',
+    label: 'Observability',
+    desc: 'Runtime errors, RPC audits & health checks',
+    keywords: ['observability', 'errors', 'recurring', 'rpc', 'wails', 'audit', 'health', 'flashcards', 'log tail', 'debug'],
+    devOnly: true
+  },
 ]
 
 const searchQuery = ref('')
@@ -391,10 +422,21 @@ const categoryMatches = computed(() => {
   return matches
 })
 
+const visibleCategories = computed(() =>
+  categories.filter((cat) => !cat.devOnly || devModeEnabled.value)
+)
+
 const filteredCategories = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return categories
-  return categories.filter((cat) => categoryMatches.value[cat.id] > 0)
+  if (!q) return visibleCategories.value
+  return visibleCategories.value.filter((cat) => categoryMatches.value[cat.id] > 0)
+})
+
+watch(devModeEnabled, (enabled) => {
+  if (!enabled && activeCategory.value === 'observability') {
+    activeCategory.value = 'dev'
+  }
+  refreshErrorBadge()
 })
 
 watch(searchQuery, (newQuery) => {
@@ -757,6 +799,20 @@ onUnmounted(() => {
   justify-content: space-between;
   width: 100%;
   gap: 6px;
+}
+
+.obs-rail-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .match-badge {

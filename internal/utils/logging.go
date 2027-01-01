@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,6 +11,9 @@ import (
 	"strings"
 	"sync"
 )
+
+// DiagnosticHook receives WARN/ERROR slog entries for in-app observability persistence.
+type DiagnosticHook func(level, source, component, message, details string)
 
 var (
 	queueLogWriter *rotatingWriter
@@ -23,7 +28,69 @@ var (
 	currentLogLevel = new(slog.LevelVar)
 
 	logMutex sync.Mutex
+
+	diagHookMu sync.RWMutex
+	diagHook   DiagnosticHook
 )
+
+// SetDiagnosticHook registers (or clears with nil) the callback invoked for WARN/ERROR logs.
+func SetDiagnosticHook(fn DiagnosticHook) {
+	diagHookMu.Lock()
+	diagHook = fn
+	diagHookMu.Unlock()
+}
+
+type teeDiagnosticHandler struct {
+	inner  slog.Handler
+	source string
+}
+
+func (h *teeDiagnosticHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.inner.Enabled(ctx, level)
+}
+
+func (h *teeDiagnosticHandler) Handle(ctx context.Context, r slog.Record) error {
+	err := h.inner.Handle(ctx, r)
+	if r.Level >= slog.LevelWarn {
+		diagHookMu.RLock()
+		hook := diagHook
+		diagHookMu.RUnlock()
+		if hook != nil {
+			level := "WARN"
+			if r.Level >= slog.LevelError {
+				level = "ERROR"
+			}
+			var detailParts []string
+			component := h.source
+			r.Attrs(func(a slog.Attr) bool {
+				val := a.Value.String()
+				if a.Key == "component" && val != "" {
+					component = val
+				} else {
+					detailParts = append(detailParts, fmt.Sprintf("%s=%s", a.Key, val))
+				}
+				return true
+			})
+			hook(level, h.source, component, r.Message, strings.Join(detailParts, " "))
+		}
+	}
+	return err
+}
+
+func (h *teeDiagnosticHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &teeDiagnosticHandler{inner: h.inner.WithAttrs(attrs), source: h.source}
+}
+
+func (h *teeDiagnosticHandler) WithGroup(name string) slog.Handler {
+	return &teeDiagnosticHandler{inner: h.inner.WithGroup(name), source: h.source}
+}
+
+func newWrappedLogger(w io.Writer, opts *slog.HandlerOptions, source string) *slog.Logger {
+	return slog.New(&teeDiagnosticHandler{
+		inner:  slog.NewJSONHandler(w, opts),
+		source: source,
+	})
+}
 
 func init() {
 	currentLogLevel.Set(slog.LevelInfo)
@@ -186,9 +253,9 @@ func InitMultiFileLogger(appDataDir string) error {
 		return fmt.Errorf("failed to open app log file: %w", err)
 	}
 
-	QueueLogger = slog.New(slog.NewJSONHandler(queueLogWriter, handlerOpts))
-	RagLogger = slog.New(slog.NewJSONHandler(ragLogWriter, handlerOpts))
-	slog.SetDefault(slog.New(slog.NewJSONHandler(appLogWriter, handlerOpts)))
+	QueueLogger = newWrappedLogger(queueLogWriter, handlerOpts, "queue")
+	RagLogger = newWrappedLogger(ragLogWriter, handlerOpts, "rag")
+	slog.SetDefault(newWrappedLogger(appLogWriter, handlerOpts, "backend"))
 
 	return nil
 }
@@ -248,6 +315,66 @@ func GetLogLevel() string {
 	default:
 		return "ERROR"
 	}
+}
+
+// TailLogFile reads the last maxLines lines of an allow-listed log file under appDataDir/logs.
+func TailLogFile(appDataDir, fileName string, maxLines int, levelFilter, search string) ([]string, error) {
+	allowed := map[string]bool{
+		"app.log":        true,
+		"queue.log":      true,
+		"rag_engine.log": true,
+		"llm_prompt.log": true,
+	}
+	cleanName := strings.TrimSpace(fileName)
+	if !allowed[cleanName] {
+		return nil, fmt.Errorf("unsupported log file %q", cleanName)
+	}
+	if maxLines <= 0 || maxLines > 500 {
+		maxLines = 200
+	}
+
+	logPath := filepath.Join(appDataDir, "logs", cleanName)
+	f, err := os.Open(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("open log file %s: %w", cleanName, err)
+	}
+	defer f.Close()
+
+	// Read only the tail window (up to 1 MB) to stay fast on large logs.
+	const maxReadBytes int64 = 1024 * 1024
+	if info, statErr := f.Stat(); statErr == nil && info.Size() > maxReadBytes {
+		_, _ = f.Seek(info.Size()-maxReadBytes, io.SeekStart)
+	}
+
+	lvl := strings.ToUpper(strings.TrimSpace(levelFilter))
+	needle := strings.ToLower(strings.TrimSpace(search))
+
+	lines := make([]string, 0, maxLines)
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 512*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
+		}
+		if lvl != "" && lvl != "ALL" {
+			upper := strings.ToUpper(line)
+			if !strings.Contains(upper, `"LEVEL":"`+lvl+`"`) && !strings.Contains(upper, "["+lvl+"]") {
+				continue
+			}
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(line), needle) {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return lines, scanner.Err()
 }
 
 // ---------- Global Level Helpers ----------

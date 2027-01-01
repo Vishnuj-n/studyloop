@@ -231,10 +231,7 @@
             @click="showCorrectAnswers = !showCorrectAnswers"
           >
             <BaseIcon :name="showCorrectAnswers ? 'chevron-up' : 'chevron-down'" size="14" />
-            <span>
-              {{ showCorrectAnswers ? 'Hide' : 'Review' }}
-              {{ incorrectQuestions.length === 0 ? `answers (${correctQuestions.length})` : `${correctQuestions.length} correct ${correctQuestions.length === 1 ? 'answer' : 'answers'}` }}
-            </span>
+            <span>{{ correctToggleLabel }}</span>
           </button>
         </div>
 
@@ -1021,6 +1018,16 @@ const correctQuestions = computed(() =>
     .map((q, index) => ({ q, index }))
     .filter((item) => isCorrect(item.q))
 )
+
+const correctToggleLabel = computed(() => {
+  const action = showCorrectAnswers.value ? 'Hide' : 'Review'
+  const count = correctQuestions.value.length
+  if (incorrectQuestions.value.length === 0) {
+    return `${action} answers (${count})`
+  }
+  const noun = count === 1 ? 'answer' : 'answers'
+  return `${action} ${count} correct ${noun}`
+})
 
 const shouldAutoDiagnose = computed(
   () => Boolean(result.value && !result.value.passed && taskID.value && incorrectQuestions.value.length > 0)
