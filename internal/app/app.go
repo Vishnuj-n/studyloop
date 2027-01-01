@@ -212,7 +212,9 @@ func (a *App) startup(ctx context.Context) {
 	a.aiInitError = boot.AiInitError
 	a.aiMutex.Unlock()
 
-	a.initIndexQueue(boot.Repo)
+	if boot.Embedder != nil {
+		a.initIndexQueue(boot.Repo)
+	}
 
 	// Warm up RAG assets and ONNX embedder silently in background if RAG is enabled
 	go a.warmAIBackground()
