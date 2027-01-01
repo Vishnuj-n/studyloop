@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"ai-tutor/internal/utils"
 
 	"github.com/google/uuid"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type ankiExtensionOutput struct {
@@ -34,35 +34,21 @@ type ankiExtensionOutput struct {
 	Error string `json:"error,omitempty"`
 }
 
-// isDialogCancelled reports whether a Wails v3 native file dialog error
-// represents the user dismissing the dialog (Cancel / Escape / Close).
-func isDialogCancelled(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "cancelled by user") || strings.Contains(msg, "canceled by user")
-}
-
 // SelectAnkiFile opens a native desktop file picker for .apkg / .colpkg files.
 func (a *App) SelectAnkiFile() map[string]interface{} {
-	wailsApp := application.Get()
-	if wailsApp == nil {
-		return map[string]interface{}{"error": "application not initialized"}
-	}
-	selectedPath, err := wailsApp.Dialog.OpenFile().
-		SetTitle("Select Anki Deck Package").
-		AddFilter("Anki Packages (*.apkg, *.colpkg)", "*.apkg;*.colpkg").
-		PromptForSingleSelection()
+	selectedPath, cancelled, err := pickSinglePath(openFileDialogOptions{
+		title: "Select Anki Deck Package",
+		filters: []fileDialogFilter{
+			{displayName: "Anki Packages (*.apkg, *.colpkg)", pattern: "*.apkg;*.colpkg"},
+		},
+	})
 	if err != nil {
-		if isDialogCancelled(err) {
-			return map[string]interface{}{"canceled": true}
+		if errors.Is(err, errApplicationNotInitialized) {
+			return map[string]interface{}{"error": err.Error()}
 		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}
-
-	selectedPath = strings.TrimSpace(selectedPath)
-	if selectedPath == "" {
+	if cancelled {
 		return map[string]interface{}{"canceled": true}
 	}
 

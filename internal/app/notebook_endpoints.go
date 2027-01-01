@@ -20,7 +20,6 @@ import (
 	"ai-tutor/internal/utils"
 
 	"github.com/google/uuid"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const ingestionEventName = "ingestion-progress"
@@ -99,23 +98,19 @@ func (a *App) UploadStructuredPDF() map[string]interface{} {
 		}
 	}
 
-	wailsApp := application.Get()
-	if wailsApp == nil {
-		return map[string]interface{}{"error": "application not initialized"}
-	}
-	selectedPath, err := wailsApp.Dialog.OpenFile().
-		SetTitle("Select PDF for Deep Structured Analysis").
-		AddFilter("PDF Files (*.pdf)", "*.pdf").
-		PromptForSingleSelection()
+	selectedPath, cancelled, err := pickSinglePath(openFileDialogOptions{
+		title: "Select PDF for Deep Structured Analysis",
+		filters: []fileDialogFilter{
+			{displayName: "PDF Files (*.pdf)", pattern: "*.pdf"},
+		},
+	})
 	if err != nil {
-		if isDialogCancelled(err) {
-			return map[string]interface{}{"canceled": true}
+		if errors.Is(err, errApplicationNotInitialized) {
+			return map[string]interface{}{"error": err.Error()}
 		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}
-
-	selectedPath = strings.TrimSpace(selectedPath)
-	if selectedPath == "" {
+	if cancelled {
 		// User canceled the file dialog
 		return map[string]interface{}{"canceled": true}
 	}

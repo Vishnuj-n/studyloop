@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,7 +9,6 @@ import (
 
 	"ai-tutor/internal/pomodoro/domain"
 	"ai-tutor/internal/runtime"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ── Pomodoro Timer methods (bound to Wails JS) ──────────────────────────────────
@@ -179,21 +179,19 @@ func (a *App) PomodoroPickMusicFile() (string, error) {
 	if a.ctx == nil {
 		return "", fmt.Errorf("app context unavailable")
 	}
-	wailsApp := application.Get()
-	if wailsApp == nil {
-		return "", fmt.Errorf("app context unavailable")
-	}
-	srcPath, err := wailsApp.Dialog.OpenFile().
-		SetTitle("Select MP3 file").
-		AddFilter("MP3 Audio (*.mp3)", "*.mp3").
-		PromptForSingleSelection()
+	srcPath, cancelled, err := pickSinglePath(openFileDialogOptions{
+		title: "Select MP3 file",
+		filters: []fileDialogFilter{
+			{displayName: "MP3 Audio (*.mp3)", pattern: "*.mp3"},
+		},
+	})
 	if err != nil {
-		if isDialogCancelled(err) {
-			return "", nil
+		if errors.Is(err, errApplicationNotInitialized) {
+			return "", fmt.Errorf("app context unavailable")
 		}
 		return "", err
 	}
-	if srcPath == "" {
+	if cancelled {
 		return "", nil
 	}
 
@@ -218,20 +216,20 @@ func (a *App) PomodoroPickMusicFolder() (string, error) {
 	if a.ctx == nil {
 		return "", fmt.Errorf("app context unavailable")
 	}
-	wailsApp := application.Get()
-	if wailsApp == nil {
-		return "", fmt.Errorf("app context unavailable")
-	}
-	path, err := wailsApp.Dialog.OpenFile().
-		SetTitle("Select music folder").
-		CanChooseFiles(false).
-		CanChooseDirectories(true).
-		PromptForSingleSelection()
+	canChooseFiles := false
+	path, cancelled, err := pickSinglePath(openFileDialogOptions{
+		title:                "Select music folder",
+		canChooseFiles:       &canChooseFiles,
+		canChooseDirectories: true,
+	})
 	if err != nil {
-		if isDialogCancelled(err) {
-			return "", nil
+		if errors.Is(err, errApplicationNotInitialized) {
+			return "", fmt.Errorf("app context unavailable")
 		}
 		return "", err
+	}
+	if cancelled {
+		return "", nil
 	}
 	return path, nil
 }

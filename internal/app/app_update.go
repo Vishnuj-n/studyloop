@@ -100,6 +100,59 @@ func (a *App) GetReleaseNotes() map[string]interface{} {
 	}
 }
 
+// isNewerVersion reports whether remote represents a newer version than current.
+// Compares numeric dot-separated segments when present; falls back to string inequality otherwise.
+func isNewerVersion(remote, current string) bool {
+	remoteClean := strings.TrimPrefix(strings.TrimSpace(remote), "v")
+	currentClean := strings.TrimPrefix(strings.TrimSpace(current), "v")
+	if remoteClean == "" || remoteClean == currentClean {
+		return false
+	}
+
+	rParts := strings.Split(remoteClean, ".")
+	cParts := strings.Split(currentClean, ".")
+	maxLen := len(rParts)
+	if len(cParts) > maxLen {
+		maxLen = len(cParts)
+	}
+	for i := 0; i < maxLen; i++ {
+		var rNum, cNum int
+		var rOk, cOk bool
+		if i < len(rParts) {
+			if n, err := fmt.Sscanf(rParts[i], "%d", &rNum); err == nil && n == 1 {
+				rOk = true
+			}
+		} else {
+			rOk = true
+		}
+		if i < len(cParts) {
+			if n, err := fmt.Sscanf(cParts[i], "%d", &cNum); err == nil && n == 1 {
+				cOk = true
+			}
+		} else {
+			cOk = true
+		}
+		if !rOk || !cOk {
+			return true
+		}
+		if rNum != cNum {
+			return rNum > cNum
+		}
+	}
+	return false
+}
+
+// selectInstallerAsset picks the first executable installer asset from a GitHub release.
+func selectInstallerAsset(assets []gitHubAsset) (gitHubAsset, bool) {
+	for _, asset := range assets {
+		lower := strings.ToLower(asset.Name)
+		if strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, "-setup.exe") || strings.HasSuffix(lower, "-installer.exe") {
+			return asset, true
+		}
+	}
+	return gitHubAsset{}, false
+}
+
 // CheckForUpdates checks the remote version file and returns if an update is available.
 func (a *App) CheckForUpdates() map[string]interface{} {
 	appVer := getAppVersion()
@@ -139,13 +192,10 @@ func (a *App) CheckForUpdates() map[string]interface{} {
 		}
 	}
 
-	remoteVersion := strings.TrimSpace(string(bodyBytes))
-	remoteVersionClean := strings.TrimPrefix(remoteVersion, "v")
+	remoteVersionClean := strings.TrimPrefix(strings.TrimSpace(string(bodyBytes)), "v")
 	currentVersionClean := strings.TrimPrefix(appVer, "v")
 
-	// ponytail: simple string comparison. Since we are doing sequential releases,
-	// if the remote tag differs from current, we flag update available.
-	if remoteVersionClean != "" && remoteVersionClean != currentVersionClean {
+	if isNewerVersion(remoteVersionClean, currentVersionClean) {
 		return map[string]interface{}{
 			"update_available": true,
 			"latest_version":   remoteVersionClean,
@@ -212,14 +262,10 @@ func (a *App) DownloadAndApplyUpdate() map[string]interface{} {
 	// Find the installer or executable asset
 	var downloadURL, assetName string
 	var assetSize int64
-	for _, asset := range release.Assets {
-		lower := strings.ToLower(asset.Name)
-		if strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, "-setup.exe") || strings.HasSuffix(lower, "-installer.exe") {
-			downloadURL = asset.BrowserDownloadURL
-			assetName = asset.Name
-			assetSize = asset.Size
-			break
-		}
+	if asset, ok := selectInstallerAsset(release.Assets); ok {
+		downloadURL = asset.BrowserDownloadURL
+		assetName = asset.Name
+		assetSize = asset.Size
 	}
 
 	if downloadURL == "" {
@@ -279,13 +325,11 @@ func (a *App) DownloadAndApplyUpdate() map[string]interface{} {
 				if totalBytes > 0 {
 					percent = float64(downloaded) / float64(totalBytes) * 100.0
 				}
-				if wailsApp := application.Get(); wailsApp != nil {
-					wailsApp.Event.Emit("update:progress", map[string]interface{}{
-						"percentage": percent,
-						"downloaded": downloaded,
-						"total":      totalBytes,
-					})
-				}
+				a.emitEvent("update:progress", map[string]interface{}{
+					"percentage": percent,
+					"downloaded": downloaded,
+					"total":      totalBytes,
+				})
 			}
 		}
 
