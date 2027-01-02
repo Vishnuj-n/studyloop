@@ -61,6 +61,17 @@
 - [x] Flashcard generation retry logic with topic/page validation
 - [x] Dedicated `FLASHCARD_GENERATE` task for local flashcard generation and retry
 
+### Post-Sprint 16 (Shipped Work in `internal/app/RELEASE_NOTES.md`)
+Additional changes have shipped since Sprint 16 without formal sprint numbering here. As documented in [`internal/app/RELEASE_NOTES.md`](../internal/app/RELEASE_NOTES.md):
+- [x] Study notes creation without overwriting existing notes (plus overwrite bug fix)
+- [x] Standalone read-only `studyloop-mcp` server (`get_study_status`, `list_books`, `list_tasks`, `list_profiles`, `get_study_logs`, `search_knowledge`), compiled automatically before the Wails UI build
+- [x] Hybrid context pack generation (`generate_repomix` script)
+- [x] New recall modes and refined flashcard management
+- [x] Enhanced error handling, logging, and telemetry
+- [x] Task flow simplification (removed obsolete `examiner` task type) and recovery for tasks left in `RESERVED` status
+- [x] SQLite WAL journal mode for improved concurrency
+- [x] UI theming CSS variables for success and warning states
+
 ---
 
 ## Archive (Sprints 1-9)
@@ -131,5 +142,5 @@ See [APP_FLOW.md](APP_FLOW.md) for queue ordering, reading rotation, and milesto
 3. Wails bindings exposed
 4. Frontend wired (if applicable)
 5. `go test ./...` passes
-6. `wails dev` smoke test passes
+6. `wails3 dev` smoke test passes
 7. No deprecated orchestration terminology

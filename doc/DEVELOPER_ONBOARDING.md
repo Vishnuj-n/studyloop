@@ -45,7 +45,7 @@ Local capabilities require runtime dependencies (DLL/dylib/so files), the embedd
   ./scripts/sync-deps.sh
   ```
 
-This script will verify your platform and download the required binary libraries (`vec0`, `onnxruntime`) and model assets into the [asset/](./asset) folder.
+This script will verify your platform and download the required binary libraries (`vec0`, `onnxruntime`) and model assets into the [asset/](../asset) folder.
 
 ### Step 2: System Health Check
 Run the Wails diagnostic command to ensure your developer environment is ready:
@@ -85,5 +85,5 @@ The desktop app can sync classroom study data through the Go cloud server. See [
 Use these commands during onboarding to verify everything works:
 
 * **Go Tests:** `go test ./...`
-* **Mock Server Verification:** See [doc/CLOUD_SYNC_TESTING.md](./doc/CLOUD_SYNC_TESTING.md) for mock server setup (Method 1: embedded Node.js server) to test delta logs without hitting Supabase.
+* **Mock Server Verification:** See [CLOUD_SYNC_TESTING.md](./CLOUD_SYNC_TESTING.md) for mock server setup (Method 1: embedded Node.js server) to test delta logs without hitting Supabase.
 * **Database Inspection:** Run `sqlite3` on the client profile `.db` file in the user's local directory to manually query state if tasks become locked.

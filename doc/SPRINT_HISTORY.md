@@ -61,7 +61,7 @@ Created: 2026-04-12. Canonical history of completed sprints for onboarding, rele
 
 ```bash
 export LLM_BASE_URL=... LLM_API_KEY=... LLM_MODEL=...
-wails dev -tags sqlite_extension
+wails3 dev
 go test ./...
 npm --prefix frontend run build
 ```

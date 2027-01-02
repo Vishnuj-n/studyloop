@@ -16,6 +16,7 @@
 | Cloud sync and classroom collaboration | Students can sync supported study records and receive assignments through the classroom service. Teachers can review classroom progress in the web dashboard. |
 | Focus tools | Pomodoro timer, study schedules, and reminders |
 | Background work | Embedding indexing, optional prompt compression, and deep PDF extraction |
+| MCP server | Stdio server (`cmd/studyloop-mcp`) exposing study status, books, tasks, profiles, logs, due flashcards, schedule/book updates, and optional RAG search (`search_knowledge`) |
 
 [System architecture](ARCHITECTURE.md) · [Cloud setup and deployment](CLOUD_DASHBOARD_HANDOVER.md)
 
