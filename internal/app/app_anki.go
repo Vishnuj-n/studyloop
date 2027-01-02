@@ -12,6 +12,7 @@ import (
 
 	"ai-tutor/internal/db"
 	"ai-tutor/internal/extension"
+	"ai-tutor/internal/filepicker"
 	"ai-tutor/internal/models"
 	"ai-tutor/internal/utils"
 
@@ -36,14 +37,14 @@ type ankiExtensionOutput struct {
 
 // SelectAnkiFile opens a native desktop file picker for .apkg / .colpkg files.
 func (a *App) SelectAnkiFile() map[string]interface{} {
-	selectedPath, cancelled, err := pickSinglePath(openFileDialogOptions{
-		title: "Select Anki Deck Package",
-		filters: []fileDialogFilter{
-			{displayName: "Anki Packages (*.apkg, *.colpkg)", pattern: "*.apkg;*.colpkg"},
+	selectedPath, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
+		Title: "Select Anki Deck Package",
+		Filters: []filepicker.Filter{
+			{DisplayName: "Anki Packages (*.apkg, *.colpkg)", Pattern: "*.apkg;*.colpkg"},
 		},
 	})
 	if err != nil {
-		if errors.Is(err, errApplicationNotInitialized) {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
 			return map[string]interface{}{"error": err.Error()}
 		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}

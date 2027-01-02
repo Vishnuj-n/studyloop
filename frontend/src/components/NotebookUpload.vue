@@ -42,7 +42,7 @@
           </p>
           <button type="button" class="upload-cta">Browse Files</button>
           <p class="drop-hint">
-            PDF, MD, TXT &bull; Up to 50 MB per file &bull; Multi-files combine into one notebook
+            PDF, MD, TXT &bull; No size limit via Browse Files &bull; Multi-file folders (.md/.txt) combine into one notebook
           </p>
         </div>
 
@@ -127,7 +127,7 @@ const props = defineProps({
   availableNotebooks: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['upload-file', 'upload-deep-structured', 'upload-youtube', 'upload-anki'])
+const emit = defineEmits(['upload-file', 'upload-browse', 'upload-deep-structured', 'upload-youtube', 'upload-anki'])
 const { confirm } = useDialog()
 const { isExtensionActive } = useExtensions()
 
@@ -181,7 +181,7 @@ function handleAnkiSubmit(payload) {
 
 function triggerFilePicker() {
   localError.value = ''
-  fileInput.value?.click()
+  emit('upload-browse')
 }
 
 async function processFiles(fileList) {

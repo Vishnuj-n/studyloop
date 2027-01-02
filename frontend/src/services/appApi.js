@@ -310,6 +310,10 @@ export function uploadNotebook(fileBytes, fileName) {
   return appBridge().UploadNotebook(fileBytes, fileName)
 }
 
+export function uploadNotebookFromPicker() {
+  return appBridge().UploadNotebookFromPicker()
+}
+
 export function draftNotebookSyllabus(notebookID, regenerate = false) {
   return appBridge().DraftNotebookSyllabus(notebookID, regenerate)
 }

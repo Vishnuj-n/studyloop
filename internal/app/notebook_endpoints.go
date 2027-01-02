@@ -15,6 +15,7 @@ import (
 
 	"ai-tutor/internal/db"
 	"ai-tutor/internal/extension"
+	"ai-tutor/internal/filepicker"
 	"ai-tutor/internal/models"
 	"ai-tutor/internal/notebook"
 	"ai-tutor/internal/utils"
@@ -76,6 +77,48 @@ func (a *App) UploadNotebook(fileData []byte, fileName string) map[string]interf
 	return a.finalizeNotebookUpload(uploadResult)
 }
 
+// UploadNotebookFromPicker opens a native OS file picker for PDF, Markdown, or Text files
+// and streams the selected file directly from disk with no WebView memory overhead or size cap.
+func (a *App) UploadNotebookFromPicker() map[string]interface{} {
+	repo := a.getRepo()
+	if repo == nil {
+		return map[string]interface{}{"error": errDatabaseNotInitialized}
+	}
+	if a.notebookService == nil {
+		return map[string]interface{}{
+			"error": "notebook service not initialized",
+		}
+	}
+
+	selectedPath, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
+		Title: "Select Study Material",
+		Filters: []filepicker.Filter{
+			{DisplayName: "Study Materials (*.pdf, *.md, *.txt)", Pattern: "*.pdf;*.md;*.markdown;*.txt"},
+			{DisplayName: "PDF Files (*.pdf)", Pattern: "*.pdf"},
+			{DisplayName: "Markdown Files (*.md)", Pattern: "*.md;*.markdown"},
+			{DisplayName: "Text Files (*.txt)", Pattern: "*.txt"},
+		},
+	})
+	if err != nil {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
+			return map[string]interface{}{"error": err.Error()}
+		}
+		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
+	}
+	if cancelled {
+		return map[string]interface{}{"canceled": true}
+	}
+
+	uploadResult, err := a.notebookService.SaveUploadedFileFromPath(selectedPath)
+	if err != nil {
+		return map[string]interface{}{
+			"error": err.Error(),
+		}
+	}
+
+	return a.finalizeNotebookUpload(uploadResult)
+}
+
 // UploadStructuredPDF opens a native OS file picker and initiates background deep structured PDF extraction.
 // This is zero-copy and instant on desktop without browser DOM file array serialization.
 func (a *App) UploadStructuredPDF() map[string]interface{} {
@@ -98,14 +141,14 @@ func (a *App) UploadStructuredPDF() map[string]interface{} {
 		}
 	}
 
-	selectedPath, cancelled, err := pickSinglePath(openFileDialogOptions{
-		title: "Select PDF for Deep Structured Analysis",
-		filters: []fileDialogFilter{
-			{displayName: "PDF Files (*.pdf)", pattern: "*.pdf"},
+	selectedPath, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
+		Title: "Select PDF for Deep Structured Analysis",
+		Filters: []filepicker.Filter{
+			{DisplayName: "PDF Files (*.pdf)", Pattern: "*.pdf"},
 		},
 	})
 	if err != nil {
-		if errors.Is(err, errApplicationNotInitialized) {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
 			return map[string]interface{}{"error": err.Error()}
 		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
