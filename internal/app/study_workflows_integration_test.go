@@ -651,3 +651,246 @@ func TestWorkflow_FeynmanReflectionAndStudyNotes(t *testing.T) {
 	app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-wf-feynman-1"))
 	runWorkflowFeynmanReflectionAndStudyNotes(t, app, "wf")
 }
+
+func submitQuizWithOutcome(t *testing.T, app *App, quizTaskID string, pass bool) models.QuizResult {
+	t.Helper()
+	if resp := app.ActivateTask(quizTaskID); resp["error"] != nil {
+		t.Fatalf("ActivateTask(%s): %v", quizTaskID, resp["error"])
+	}
+	quizTask, err := testRepo.GetTaskByID(quizTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(%s): %v", quizTaskID, err)
+	}
+	var payload models.QuizTaskPayload
+	if err := json.Unmarshal([]byte(quizTask.PayloadJSON), &payload); err != nil {
+		t.Fatalf("unmarshal quiz payload (%s): %v", quizTaskID, err)
+	}
+	if len(payload.Questions) == 0 {
+		t.Fatalf("expected quiz questions for %s, got 0", quizTaskID)
+	}
+	answers := make([]models.QuizAnswer, 0, len(payload.Questions))
+	for _, q := range payload.Questions {
+		sel := wrongOptionForQuestion(q)
+		if pass {
+			sel = q.CorrectAnswer
+		}
+		answers = append(answers, models.QuizAnswer{
+			QuestionID: q.ID,
+			Selected:   sel,
+		})
+	}
+	submitResp := app.SubmitQuizAttemptWithReflection(quizTaskID, answers, "")
+	return mustExtractQuizResult(t, submitResp)
+}
+
+func runRescueAndComplete(t *testing.T, app *App, nbID, topicID, socraticTaskID string) string {
+	t.Helper()
+	if resp := app.ActivateTask(socraticTaskID); resp["error"] != nil {
+		t.Fatalf("ActivateTask(socratic): %v", resp["error"])
+	}
+	turn1 := app.AskSocratic(nbID, topicID, "__START__", nil)
+	if errVal, hasErr := turn1["error"]; hasErr {
+		t.Fatalf("AskSocratic turn 1 failed: %v", errVal)
+	}
+	reply1 := strings.TrimSpace(fmt.Sprint(turn1["answer"]))
+	turn2 := app.AskSocratic(nbID, topicID, "It gives each process a fixed time slice before switching.", []map[string]string{
+		{"role": "assistant", "content": reply1},
+	})
+	if errVal, hasErr := turn2["error"]; hasErr {
+		t.Fatalf("AskSocratic turn 2 failed: %v", errVal)
+	}
+	rescueResp := app.CompleteRescue(socraticTaskID)
+	if errVal, hasErr := rescueResp["error"]; hasErr {
+		t.Fatalf("CompleteRescue failed: %v", errVal)
+	}
+	reQuizID := fmt.Sprint(rescueResp["quiz_task_id"])
+	if reQuizID == "" || reQuizID == "<nil>" {
+		t.Fatalf("expected re-quiz task ID from CompleteRescue, got %#v", rescueResp)
+	}
+	socraticTask, err := testRepo.GetTaskByID(socraticTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(socratic): %v", err)
+	}
+	if socraticTask.Status != models.StudyTaskStatusCompleted {
+		t.Fatalf("expected SOCRATIC_REMEDIAL COMPLETED, got %s", socraticTask.Status)
+	}
+	return reQuizID
+}
+
+func assertRequizTerminalOutcome(t *testing.T, app *App, topicID, reQuizID string, pass bool) {
+	t.Helper()
+	res := submitQuizWithOutcome(t, app, reQuizID, pass)
+	if res.Passed != pass {
+		t.Fatalf("expected requiz passed=%v, got %v (%#v)", pass, res.Passed, res)
+	}
+	var extHelp int
+	if err := testRepo.QueryRowForTest("SELECT COALESCE(external_help_required, 0) FROM topics WHERE id = ?", topicID).Scan(&extHelp); err != nil {
+		t.Fatalf("query external_help_required: %v", err)
+	}
+	if pass {
+		if !res.FlashcardsPending {
+			t.Fatalf("expected flashcards_pending=true on passing re-quiz")
+		}
+		if extHelp != 0 {
+			t.Fatalf("expected external_help_required=0 on passing re-quiz, got %d", extHelp)
+		}
+		fcResp := app.GenerateFlashcards(reQuizID)
+		if errVal, hasErr := fcResp["error"]; hasErr {
+			t.Fatalf("GenerateFlashcards after passing re-quiz failed: %v", errVal)
+		}
+		var cardCount int
+		if err := testRepo.QueryRowForTest("SELECT COUNT(*) FROM fsrs_cards WHERE topic_id = ?", topicID).Scan(&cardCount); err != nil {
+			t.Fatalf("count fsrs_cards: %v", err)
+		}
+		if cardCount == 0 {
+			t.Fatalf("expected persisted flashcards after passing re-quiz, got 0")
+		}
+		var rereadCount int
+		_ = testRepo.QueryRowForTest("SELECT COALESCE(attempt_count, 0) FROM reread_attempts WHERE topic_id = ?", topicID).Scan(&rereadCount)
+		if rereadCount != 0 {
+			t.Fatalf("expected reread_attempts reset to 0 after passing re-quiz, got %d", rereadCount)
+		}
+		return
+	}
+
+	if !res.ManualReviewRecommended {
+		t.Fatalf("expected ManualReviewRecommended=true on failed rescue re-quiz")
+	}
+	if res.SocraticTaskID != "" {
+		t.Fatalf("expected no second SOCRATIC_REMEDIAL on terminal failure, got %q", res.SocraticTaskID)
+	}
+	if res.RereadTaskID != "" {
+		t.Fatalf("expected no REREAD on terminal failure, got %q", res.RereadTaskID)
+	}
+	if extHelp != 1 {
+		t.Fatalf("expected external_help_required=1 on failed rescue re-quiz, got %d", extHelp)
+	}
+}
+
+func TestWorkflow_ClassicFlowFullLadder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requizPass bool
+	}{
+		{name: "RequizPass", requizPass: true},
+		{name: "RequizFailTerminal", requizPass: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suffix := strings.ToLower(tc.name)
+			nbID := "wf-classic-full-" + suffix
+			topicID := "topic-" + nbID
+			readingTaskID := "task-read-" + nbID
+			app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-"+nbID+"-1"))
+
+			if _, err := testRepo.ExecForTest("UPDATE user_settings SET default_remedial_strategy = ? WHERE id = 1", "CLASSIC"); err != nil {
+				t.Fatalf("set strategy CLASSIC: %v", err)
+			}
+			seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
+
+			// Reading -> Quiz #1 (Fail) -> REREAD #1
+			r1 := app.CompleteReading(readingTaskID, 0)
+			if errVal, hasErr := r1["error"]; hasErr {
+				t.Fatalf("CompleteReading(initial) failed: %v", errVal)
+			}
+			quiz1ID := fmt.Sprint(r1["quiz_task_id"])
+			res1 := submitQuizWithOutcome(t, app, quiz1ID, false)
+			if res1.Passed || res1.RereadTaskID == "" || res1.SocraticTaskID != "" {
+				t.Fatalf("expected CLASSIC strike 1 to queue REREAD only, got %#v", res1)
+			}
+
+			// Activate & complete REREAD #1 -> Quiz #2
+			if resp := app.ActivateTask(res1.RereadTaskID); resp["error"] != nil {
+				t.Fatalf("ActivateTask(reread): %v", resp["error"])
+			}
+			r2 := app.CompleteReading(res1.RereadTaskID, 0)
+			if errVal, hasErr := r2["error"]; hasErr {
+				t.Fatalf("CompleteReading(reread) failed: %v", errVal)
+			}
+			quiz2ID := fmt.Sprint(r2["quiz_task_id"])
+			if quiz2ID == "" || quiz2ID == "<nil>" {
+				t.Fatalf("expected quiz_task_id after completing REREAD, got %#v", r2)
+			}
+
+			// Quiz #2 (Fail) -> SOCRATIC_REMEDIAL (no second REREAD)
+			res2 := submitQuizWithOutcome(t, app, quiz2ID, false)
+			if res2.Passed || res2.SocraticTaskID == "" || res2.RereadTaskID != "" {
+				t.Fatalf("expected CLASSIC strike 2 to escalate to SOCRATIC_REMEDIAL, got %#v", res2)
+			}
+
+			// Rescue -> Re-quiz (Pass or Terminal Fail)
+			reQuizID := runRescueAndComplete(t, app, nbID, topicID, res2.SocraticTaskID)
+			assertRequizTerminalOutcome(t, app, topicID, reQuizID, tc.requizPass)
+		})
+	}
+}
+
+func TestWorkflow_FastFlowFullLadder(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		requizPass bool
+	}{
+		{name: "RequizPass", requizPass: true},
+		{name: "RequizFailTerminal", requizPass: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suffix := strings.ToLower(tc.name)
+			nbID := "wf-fast-full-" + suffix
+			topicID := "topic-" + nbID
+			readingTaskID := "task-read-" + nbID
+			app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-"+nbID+"-1"))
+
+			if _, err := testRepo.ExecForTest("UPDATE user_settings SET default_remedial_strategy = ? WHERE id = 1", "FAST"); err != nil {
+				t.Fatalf("set strategy FAST: %v", err)
+			}
+			seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
+
+			// Reading -> Quiz #1 (Fail) -> direct SOCRATIC_REMEDIAL (no REREAD)
+			r1 := app.CompleteReading(readingTaskID, 0)
+			if errVal, hasErr := r1["error"]; hasErr {
+				t.Fatalf("CompleteReading(initial) failed: %v", errVal)
+			}
+			quiz1ID := fmt.Sprint(r1["quiz_task_id"])
+			res1 := submitQuizWithOutcome(t, app, quiz1ID, false)
+			if res1.Passed || res1.SocraticTaskID == "" || res1.RereadTaskID != "" {
+				t.Fatalf("expected FAST failure to skip REREAD and queue SOCRATIC_REMEDIAL, got %#v", res1)
+			}
+
+			// Rescue -> Re-quiz (Pass or Terminal Fail)
+			reQuizID := runRescueAndComplete(t, app, nbID, topicID, res1.SocraticTaskID)
+			assertRequizTerminalOutcome(t, app, topicID, reQuizID, tc.requizPass)
+		})
+	}
+}
+
+func TestWorkflow_ClassicFlowSkipReread(t *testing.T) {
+	nbID := "wf-classic-skip"
+	topicID := "topic-" + nbID
+	readingTaskID := "task-read-" + nbID
+	app, _ := newWorkflowTestApp(t, defaultWorkflowMockHandler("chunk-"+nbID+"-1"))
+
+	if _, err := testRepo.ExecForTest("UPDATE user_settings SET default_remedial_strategy = ? WHERE id = 1", "CLASSIC"); err != nil {
+		t.Fatalf("set strategy CLASSIC: %v", err)
+	}
+	seedWorkflowReadingTask(t, app, nbID, topicID, readingTaskID, "quiz")
+
+	r1 := app.CompleteReading(readingTaskID, 0)
+	if errVal, hasErr := r1["error"]; hasErr {
+		t.Fatalf("CompleteReading failed: %v", errVal)
+	}
+	res1 := submitQuizWithOutcome(t, app, fmt.Sprint(r1["quiz_task_id"]), false)
+	if res1.RereadTaskID == "" {
+		t.Fatalf("expected REREAD task in CLASSIC flow, got %#v", res1)
+	}
+
+	skipResp := app.SkipReadingTask(res1.RereadTaskID)
+	if errVal, hasErr := skipResp["error"]; hasErr {
+		t.Fatalf("SkipReadingTask(reread) failed: %v", errVal)
+	}
+	rereadTask, err := testRepo.GetTaskByID(res1.RereadTaskID)
+	if err != nil {
+		t.Fatalf("GetTaskByID(reread): %v", err)
+	}
+	if rereadTask.Status != models.StudyTaskStatusSkipped {
+		t.Fatalf("expected REREAD task SKIPPED, got %s", rereadTask.Status)
+	}
+}
