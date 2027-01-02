@@ -25,14 +25,9 @@ import (
 	pomotimer "ai-tutor/internal/pomodoro/services/timer"
 
 	"github.com/google/uuid"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
-
-type llmProviderInterface interface {
-	GenerateAnswer(prompt string) (string, error)
-	ModelName() string
-	GetLimits() llm.ModelLimits
-}
 
 // App is the thin Wails bridge — no business logic lives here.
 type App struct {
@@ -45,8 +40,8 @@ type App struct {
 	aiMutex           sync.Mutex
 	embedder          *embeddings.OnnxEmbedder
 	retrievalEngine   *retrieval.Engine
-	fastLLMProvider   llmProviderInterface
-	heavyLLMProvider  llmProviderInterface
+	fastLLMProvider   llm.LLMProvider
+	heavyLLMProvider  llm.LLMProvider
 	scheduler         scheduler.Service
 	notebookService   *notebook.Service
 	studyService      *study.StudyService
@@ -66,6 +61,7 @@ type App struct {
 	extSetupToken       string
 	pomoTimer           *pomotimer.Service
 	pomoAudio           *pomoaudio.Service
+	notifSvc            *notifications.NotificationService
 	sessionMu           sync.RWMutex
 	sessionUserID       string
 	sessionEmail        string
@@ -122,7 +118,7 @@ func initLogging() {
 	}
 }
 
-func (a *App) initIndexQueue(ctx context.Context, repo *db.Repository) {
+func (a *App) initIndexQueue(repo *db.Repository) {
 	a.aiMutex.Lock()
 	emb := a.embedder
 	if emb == nil {
@@ -133,7 +129,9 @@ func (a *App) initIndexQueue(ctx context.Context, repo *db.Repository) {
 	if a.indexQueue != nil {
 		a.indexQueue.Stop()
 	}
-	a.indexQueue = retrieval.NewVectorIndexQueue(repo, emb, ctx)
+	a.indexQueue = retrieval.NewVectorIndexQueue(repo, emb, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	a.indexQueue.Start()
 	q := a.indexQueue
 	a.aiMutex.Unlock()
@@ -148,9 +146,30 @@ func (a *App) initIndexQueue(ctx context.Context, repo *db.Repository) {
 	}
 }
 
-// Startup is called when Wails initializes the application.
+// ServiceStartup is called when Wails v3 initializes the service.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	a.startup(ctx)
+	return nil
+}
+
+// Startup is kept as a convenience entrypoint for tests/legacy callers.
 func (a *App) Startup(ctx context.Context) {
 	a.startup(ctx)
+}
+
+func (a *App) emitEvent(name string, data ...any) {
+	if wailsApp := application.Get(); wailsApp != nil {
+		wailsApp.Event.Emit(name, data...)
+	}
+}
+
+func (a *App) focusWindows() {
+	if wailsApp := application.Get(); wailsApp != nil {
+		for _, w := range wailsApp.Window.GetAll() {
+			w.UnMinimise()
+			w.Show()
+		}
+	}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -158,6 +177,7 @@ func (a *App) startup(ctx context.Context) {
 
 	// Initialize the structured logging pipeline first using the resolved app data directory
 	initLogging()
+	a.initDiagnosticHook()
 
 	boot, err := runtime.Bootstrap(ctx)
 	if err != nil {
@@ -201,7 +221,9 @@ func (a *App) startup(ctx context.Context) {
 	a.aiInitError = boot.AiInitError
 	a.aiMutex.Unlock()
 
-	a.initIndexQueue(ctx, boot.Repo)
+	if boot.Embedder != nil {
+		a.initIndexQueue(boot.Repo)
+	}
 
 	// Warm up RAG assets and ONNX embedder silently in background if RAG is enabled
 	go a.warmAIBackground()
@@ -210,7 +232,7 @@ func (a *App) startup(ctx context.Context) {
 	telemetry.SendHeartbeat(boot.Repo, getAppVersion())
 
 	if ctx != nil {
-		emitter := pomoevents.NewWailsEmitter(ctx)
+		emitter := pomoevents.NewWailsEmitter()
 		if a.pomoTimer != nil {
 			a.pomoTimer.SetEmitter(emitter)
 		}
@@ -220,8 +242,14 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-// Shutdown is called when the Wails application is shutting down.
-func (a *App) Shutdown(ctx context.Context) {
+// ServiceShutdown is called when Wails v3 shuts down the service.
+func (a *App) ServiceShutdown() error {
+	a.shutdown()
+	return nil
+}
+
+// Shutdown is kept as a convenience entrypoint for tests/legacy callers.
+func (a *App) Shutdown(_ context.Context) {
 	a.shutdown()
 }
 
@@ -730,7 +758,9 @@ func (a *App) warmAIBackground() {
 	if a.indexQueue != nil {
 		a.indexQueue.Stop()
 	}
-	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, a.ctx)
+	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	a.indexQueue.Start()
 	a.aiMutex.Unlock()
 
@@ -767,7 +797,7 @@ func (a *App) enableRAGUserSettings() error {
 
 func (a *App) acquireAndStageAssets(am *runtime.AssetManager) error {
 	err := am.AcquireAssets(func(status string, percent int, msg, detail string) {
-		wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+		a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 			"status":  status,
 			"percent": percent,
 			"message": msg,
@@ -822,14 +852,16 @@ func (a *App) applyVectorDBAndEmbedder(newRepo *db.Repository, emb *embeddings.O
 }
 
 func (a *App) buildVectorIndex(emb *embeddings.OnnxEmbedder) error {
-	wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+	a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 		"status":  "indexing",
 		"percent": 98,
 		"message": "Indexing topics for AI retrieval...",
 		"detail":  "Building vector index",
 	})
 
-	indexer := retrieval.NewVectorIndexer(a.getRepo(), emb, retrieval.IndexerConfig{RecomputeOnHashMismatch: true}, a.ctx)
+	indexer := retrieval.NewVectorIndexer(a.getRepo(), emb, retrieval.IndexerConfig{RecomputeOnHashMismatch: true}, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	if err := indexer.IndexAllTopics(); err != nil {
 		return err
 	}
@@ -843,11 +875,13 @@ func (a *App) finalizeRAGSetup() {
 	if a.indexQueue != nil {
 		a.indexQueue.Stop()
 	}
-	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, a.ctx)
+	a.indexQueue = retrieval.NewVectorIndexQueue(a.getRepo(), a.embedder, func(event string, payload any) {
+		a.emitEvent(event, payload)
+	})
 	a.indexQueue.Start()
 	a.aiMutex.Unlock()
 
-	wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+	a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 		"status":  "ready",
 		"percent": 100,
 		"message": "Local AI retrieval is fully ready!",
@@ -902,7 +936,7 @@ func (a *App) reloadRetrievalEngine() error {
 
 func emitRagSetupFailed(a *App, reason string) {
 	utils.Errorf("RAG setup failed: %s", reason)
-	wailsruntime.EventsEmit(a.ctx, eventRAGSetupProgress, map[string]interface{}{
+	a.emitEvent(eventRAGSetupProgress, map[string]interface{}{
 		"status":      "failed",
 		"percent":     100,
 		"message":     "RAG initialization failed",
@@ -944,18 +978,14 @@ func (a *App) StartTopicAudioOverview(topicID string, notebookID string, startPa
 			a.audioOverviewMu.Unlock()
 		}()
 
-		if a.ctx != nil {
-			wailsruntime.EventsEmit(a.ctx, "audio:overview:start", map[string]interface{}{
-				"topic_id":      topicID,
-				"generation_id": generationID,
-			})
-		}
+		a.emitEvent("audio:overview:start", map[string]interface{}{
+			"topic_id":      topicID,
+			"generation_id": generationID,
+		})
 
 		err := studySvc.GenerateAudioOverview(ctx, topicID, notebookID, startPage, endPage, voice, func(chunk study.AudioChunk) error {
-			if a.ctx != nil {
-				chunk.GenerationID = generationID
-				wailsruntime.EventsEmit(a.ctx, "audio:overview:chunk", chunk)
-			}
+			chunk.GenerationID = generationID
+			a.emitEvent("audio:overview:chunk", chunk)
 			return nil
 		})
 
@@ -963,22 +993,18 @@ func (a *App) StartTopicAudioOverview(topicID string, notebookID string, startPa
 			if ctx.Err() == context.Canceled {
 				return
 			}
-			if a.ctx != nil {
-				wailsruntime.EventsEmit(a.ctx, "audio:overview:error", map[string]interface{}{
-					"error":         err.Error(),
-					"topic_id":      topicID,
-					"generation_id": generationID,
-				})
-			}
-			return
-		}
-
-		if a.ctx != nil {
-			wailsruntime.EventsEmit(a.ctx, "audio:overview:complete", map[string]interface{}{
+			a.emitEvent("audio:overview:error", map[string]interface{}{
+				"error":         err.Error(),
 				"topic_id":      topicID,
 				"generation_id": generationID,
 			})
+			return
 		}
+
+		a.emitEvent("audio:overview:complete", map[string]interface{}{
+			"topic_id":      topicID,
+			"generation_id": generationID,
+		})
 	}()
 
 	return map[string]interface{}{"status": "started", "topic_id": topicID, "generation_id": generationID}
@@ -1005,5 +1031,6 @@ func (a *App) LogClientError(source, message, stack string) {
 		stack = stack[:maxClientErrorStackLen] + "...(truncated)"
 	}
 	utils.Errorf("[CLIENT_ERROR] source=%s message=%s stack=%s", source, message, stack)
+	a.RecordClientDiagnostic("error", "ERROR", source, message, stack)
 	telemetry.SendErrorEvent(a.getRepoDirect(), getAppVersion(), source)
 }

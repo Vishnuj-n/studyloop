@@ -2,7 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 
 import Dashboard from '../pages/Dashboard.vue'
 import Reader from '../pages/Reader.vue'
-import { isOnboarded, logFrontendEvent } from '../services/appApi'
+import { getProfiles, getUserSettings, isOnboarded, logFrontendEvent } from '../services/appApi'
 
 const routes = [
   { path: '/', redirect: '/dashboard' },
@@ -38,11 +38,6 @@ const routes = [
     path: '/rewards',
     name: 'rewards',
     component: () => import('../pages/Rewards.vue'),
-  },
-  {
-    path: '/quiz-analysis',
-    name: 'quiz-analysis',
-    component: () => import('../pages/QuizAnalysis.vue'),
   },
   { path: '/settings', name: 'settings', component: () => import('../pages/Settings.vue') },
   { path: '/onboarding', name: 'onboarding', component: () => import('../pages/Onboarding.vue') },
@@ -91,7 +86,6 @@ router.beforeEach(async (to, from, next) => {
 
         if (askStartup !== 'false' && !alreadyShown && (!from.name || from.path === '/')) {
           try {
-            const { getProfiles, getUserSettings } = await import('../services/appApi')
             const [profilesRes, settingsRes] = await Promise.all([
               getProfiles(),
               getUserSettings(),

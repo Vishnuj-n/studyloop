@@ -1,4 +1,5 @@
 import { ref, computed } from 'vue'
+import { Events } from '@wailsio/runtime'
 import { startBrowserAuth, openURLInBrowser, restoreSession, getUserSession, clearSession, logFrontendEvent } from './appApi'
 
 const isLoaded = ref(false)
@@ -103,8 +104,9 @@ export async function initClerk() {
 }
 
 // Listen for loopback authentication callback from Go backend
-if (typeof window !== 'undefined' && window?.runtime?.EventsOn) {
-  window.runtime.EventsOn('clerk_auth_success', (data) => {
+if (typeof window !== 'undefined' && typeof Events?.On === 'function') {
+  Events.On('clerk_auth_success', (ev) => {
+    const data = ev?.data ?? ev
     const safeData = { success: data?.success, isPro: data?.isPro }
     console.log('[AUTH] Received clerk_auth_success event from Go backend:', safeData)
     logFrontendEvent('info', 'Auth', 'clerk_auth_success_received', safeData)

@@ -355,10 +355,17 @@ func (r *Repository) ClaimLootBox(boxID string) (*models.PendingLootBox, *models
 			return nil, nil, fmt.Errorf("failed to scan streak freezes: %w", err)
 		}
 		if currentFreezes >= 2 {
-			// ponytail: if already capped at max 2 freezes, convert loot drop into 100 bonus coins
-			if _, err := tx.Exec(`UPDATE user_gamification SET coins = coins + 100, updated_at = CURRENT_TIMESTAMP WHERE user_id = 1`); err != nil {
+			// Already capped at max 2 freezes: convert loot drop into 100 bonus coins
+			// and persist the converted reward so the returned box is accurate.
+			const convertedCoins = 100
+			if _, err := tx.Exec(`UPDATE user_gamification SET coins = coins + ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = 1`, convertedCoins); err != nil {
 				return nil, nil, fmt.Errorf("failed to apply converted streak freeze coins: %w", err)
 			}
+			if _, err := tx.Exec(`UPDATE pending_loot_boxes SET reward_type = 'COINS', reward_amount = ? WHERE id = ?`, convertedCoins, boxID); err != nil {
+				return nil, nil, fmt.Errorf("failed to record converted loot box reward: %w", err)
+			}
+			box.RewardType = "COINS"
+			box.RewardAmount = convertedCoins
 		} else {
 			newFreezes := currentFreezes + freezeAmount
 			if newFreezes > 2 {

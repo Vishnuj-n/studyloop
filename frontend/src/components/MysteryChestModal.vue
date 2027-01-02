@@ -29,8 +29,10 @@
           </div>
 
           <div v-if="opened" class="reward-reveal-text">
-
             <span class="reward-amount">+{{ chestRewardAmount }} {{ rewardLabel }}</span>
+            <p v-if="wasConvertedToCoins" class="conversion-note">
+              Streak Freeze cap reached (2/2) — converted to bonus coins.
+            </p>
             <p v-if="newTitle" class="title-unlock-banner">
               🎉 New Title Unlocked: <strong>{{ newTitle }}</strong>!
             </p>
@@ -83,10 +85,16 @@ const opened = ref(false)
 const opening = ref(false)
 const isRattling = ref(false)
 const claimError = ref('')
+const claimedBox = ref(null)
 
-const chestTier = computed(() => (props.box?.box_tier || 'BRONZE').toUpperCase())
-const chestRewardType = computed(() => props.box?.reward_type || 'XP')
-const chestRewardAmount = computed(() => props.box?.reward_amount || 50)
+const displayBox = computed(() => claimedBox.value || props.box)
+const wasConvertedToCoins = computed(
+  () => props.box?.reward_type === 'STREAK_FREEZE' && claimedBox.value?.reward_type === 'COINS'
+)
+
+const chestTier = computed(() => (displayBox.value?.box_tier || 'BRONZE').toUpperCase())
+const chestRewardType = computed(() => displayBox.value?.reward_type || 'XP')
+const chestRewardAmount = computed(() => displayBox.value?.reward_amount ?? 50)
 
 const tierClass = computed(() => `tier-${chestTier.value.toLowerCase()}`)
 
@@ -130,12 +138,20 @@ async function handleOpen() {
   playChestRattle()
 
   try {
+    let activeBox = props.box
     if (props.box?.id) {
-      await claimLootBox(props.box.id)
+      const res = await claimLootBox(props.box.id)
+      if (res?.error) {
+        throw new Error(res.error)
+      }
+      if (res?.claimed) {
+        claimedBox.value = res.claimed
+        activeBox = res.claimed
+      }
     }
     opened.value = true
     playChestOpenFanfare()
-    emit('claimed', props.box)
+    emit('claimed', activeBox)
     window.dispatchEvent(new Event('gamification-updated'))
   } catch (err) {
     console.error('Failed to claim loot box:', err)
@@ -321,6 +337,12 @@ function closeModal() {
   margin-top: 0.75rem;
   font-size: 0.95rem;
   color: var(--on-surface);
+}
+
+.conversion-note {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted-text);
 }
 
 .chest-tap-hint {

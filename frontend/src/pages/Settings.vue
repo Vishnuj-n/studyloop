@@ -15,6 +15,7 @@
             v-model="searchQuery"
             type="text"
             placeholder="Search settings..."
+            aria-label="Search settings"
             class="settings-search-input"
           />
           <button
@@ -22,6 +23,7 @@
             type="button"
             class="search-clear-btn"
             title="Clear search"
+            aria-label="Clear search"
             @click="searchQuery = ''"
           >
             <BaseIcon name="x" size="12" />
@@ -36,11 +38,19 @@
           type="button"
           class="rail-item"
           :class="{ active: activeCategory === cat.id }"
+          :aria-current="activeCategory === cat.id ? 'page' : undefined"
           @click="activeCategory = cat.id"
         >
           <div class="rail-item-top">
             <span class="rail-item-title">{{ cat.label }}</span>
-            <span v-if="searchQuery && categoryMatches[cat.id]" class="match-badge">
+            <span
+              v-if="cat.id === 'observability' && unresolvedErrorCount > 0"
+              class="obs-rail-badge"
+              :title="`${unresolvedErrorCount} unresolved runtime issues`"
+            >
+              {{ unresolvedErrorCount > 99 ? '99+' : unresolvedErrorCount }}
+            </span>
+            <span v-else-if="searchQuery && categoryMatches[cat.id]" class="match-badge">
               Match
             </span>
           </div>
@@ -242,7 +252,21 @@
           </header>
 
           <div class="pane-body">
-            <SettingsDeveloperPanel />
+            <SettingsDeveloperPanel @open-observability="activeCategory = 'observability'" />
+          </div>
+        </div>
+
+        <!-- Observability Category (Dev Mode only) -->
+        <div v-if="devModeEnabled" v-show="activeCategory === 'observability'" class="category-pane">
+          <header class="pane-header">
+            <h2>Observability</h2>
+            <p class="pane-subtitle">
+              Runtime error tracking, recurring issues, failed Wails3 RPC calls, flow audits, health checks, and log tailing.
+            </p>
+          </header>
+
+          <div class="pane-body">
+            <ObservabilityPanel :active="activeCategory === 'observability'" />
           </div>
         </div>
       </div>
@@ -313,8 +337,11 @@ import SettingsTextbooksPanel from '../components/SettingsTextbooksPanel.vue'
 import SettingsProfileModal from '../components/SettingsProfileModal.vue'
 import SettingsRagModal from '../components/SettingsRagModal.vue'
 import SettingsDeveloperPanel from '../components/SettingsDeveloperPanel.vue'
+import ObservabilityPanel from '../features/observability/ObservabilityPanel.vue'
+import { useDevMode } from '../features/observability/useDevMode'
 
 const route = useRoute()
+const { devModeEnabled, unresolvedErrorCount, refreshErrorBadge } = useDevMode()
 
 const categories = [
   {
@@ -359,6 +386,13 @@ const categories = [
     desc: 'Diagnostics, reading history & dev logs',
     keywords: ['developer', 'dev', 'diagnostics', 'logs', 'history', 'debug', 'vector db', 'tasks', 'reading history']
   },
+  {
+    id: 'observability',
+    label: 'Observability',
+    desc: 'Runtime errors, RPC audits & health checks',
+    keywords: ['observability', 'errors', 'recurring', 'rpc', 'wails', 'audit', 'health', 'flashcards', 'log tail', 'debug'],
+    devOnly: true
+  },
 ]
 
 const searchQuery = ref('')
@@ -388,10 +422,21 @@ const categoryMatches = computed(() => {
   return matches
 })
 
+const visibleCategories = computed(() =>
+  categories.filter((cat) => !cat.devOnly || devModeEnabled.value)
+)
+
 const filteredCategories = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return categories
-  return categories.filter((cat) => categoryMatches.value[cat.id] > 0)
+  if (!q) return visibleCategories.value
+  return visibleCategories.value.filter((cat) => categoryMatches.value[cat.id] > 0)
+})
+
+watch(devModeEnabled, (enabled) => {
+  if (!enabled && activeCategory.value === 'observability') {
+    activeCategory.value = 'dev'
+  }
+  refreshErrorBadge()
 })
 
 watch(searchQuery, (newQuery) => {
@@ -613,9 +658,9 @@ onUnmounted(() => {
 <style scoped>
 .settings-workspace {
   display: flex;
-  margin: -16px -20px;
-  height: calc(100% + 32px);
-  min-height: 100%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
   font-family: 'Inter', sans-serif;
   color: var(--on-surface);
@@ -633,7 +678,9 @@ onUnmounted(() => {
   padding: 24px 16px;
   gap: 20px;
   height: 100%;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex-shrink: 0;
 }
 
@@ -754,6 +801,20 @@ onUnmounted(() => {
   gap: 6px;
 }
 
+.obs-rail-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .match-badge {
   font-size: 10px;
   font-weight: 700;
@@ -824,8 +885,10 @@ onUnmounted(() => {
 .settings-content-viewport {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 24px 40px 48px;
   display: flex;
   flex-direction: column;

@@ -26,6 +26,7 @@
       :success-message="successMessage"
       :available-notebooks="notebooks"
       @upload-file="uploadFile"
+      @upload-browse="handleBrowseNotebookUpload"
       @upload-deep-structured="handleDeepStructuredUpload"
       @upload-youtube="uploadYouTube"
       @upload-anki="handleAnkiUpload"
@@ -90,7 +91,7 @@
           :is-cloud-profile="isCloudProfile"
           :is-pro="isPro"
           :extraction-progress="extractionProgressMap[notebook.id]"
-          variant="dormant"
+          :variant="notebook.study_status === 'completed' ? 'completed' : 'dormant'"
           :active-limit-reached="maxActiveNotebooks > 0 && activeNotebooks.length >= maxActiveNotebooks"
           @edit-syllabus="openSyllabusDraft"
           @upgrade-deep="handleUpgradeToDeepPDF"
@@ -149,6 +150,7 @@ import {
   getAvailableTopics,
   getNotebooks as fetchNotebooks,
   uploadNotebook as apiUploadNotebook,
+  uploadNotebookFromPicker as apiUploadNotebookFromPicker,
   uploadStructuredPDF,
   uploadYouTubeNotebook as apiUploadYouTubeNotebook,
   importAnkiDeck as apiImportAnkiDeck,
@@ -164,10 +166,7 @@ import {
   getNotebookCertificateStats,
 } from '../services/appApi'
 import { useClerkAuth } from '../services/clerkAuth'
-import {
-  EventsOff,
-  EventsOn,
-} from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 
 import NotebookUpload from '../components/NotebookUpload.vue'
 import NotebookCard from '../components/NotebookCard.vue'
@@ -259,7 +258,7 @@ const dormantNotebooks = computed(() => {
   if (!Array.isArray(notebooks.value)) return []
   return notebooks.value.filter(
     (nb) =>
-      (nb.study_status === 'dormant' || !nb.study_status) &&
+      (nb.study_status === 'dormant' || nb.study_status === 'completed' || !nb.study_status) &&
       (!activeProfileID.value || nb.profile_id === activeProfileID.value)
   )
 })
@@ -280,7 +279,7 @@ async function setStudyStatus(notebookID, status) {
 }
 
 onMounted(async () => {
-  EventsOn('ingestion-progress', handleIngestionProgress)
+  Events.On('ingestion-progress', (ev) => handleIngestionProgress(ev?.data ?? ev))
 
   // Load active profile for Smart Shelf profile scoping
   try {
@@ -318,7 +317,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  EventsOff('ingestion-progress')
+  Events.Off('ingestion-progress')
 })
 
 const extractionProgressMap = ref({})
@@ -519,6 +518,77 @@ async function handleUpgradeToDeepPDF(notebookID) {
   }
 }
 
+// Safety threshold for browser drag-and-drop only (IPC byte-array serialization expands ~3-4x in RAM).
+// Native "Browse Files" streams directly from disk with no file size limit.
+const SAFE_DROP_IPC_BYTES = 75 * 1024 * 1024
+
+async function finalizeNotebookUploadResult(result) {
+  if (result?.error) {
+    throw new Error(result.error)
+  }
+
+  if (result?.duplicate) {
+    uploadProgress.value = 100
+    showNotice(`Document already uploaded as "${result?.file_name || 'this textbook'}"`)
+    successMessage.value = `Found existing notebook: ${result?.file_name || ''}`
+    if (result?.id) {
+      await openSyllabusDraft(result.id, result?.file_name || '')
+    }
+    setTimeout(() => {
+      uploadProgress.value = 0
+      successMessage.value = ''
+      void loadNotebooks()
+    }, 2000)
+    return
+  }
+
+  if (result?.id) {
+    ingestionNotebookID.value = result.id
+  }
+
+  if (result?.status === 'chunked') {
+    ingestionStatusMessage.value = 'Chunking complete'
+  } else {
+    ingestionStatusMessage.value = 'Uploaded. Drafting syllabus for review...'
+  }
+  successMessage.value = `Upload successful${result?.file_name ? `: ${result.file_name}` : ''}`
+  if (result?.id) {
+    await openSyllabusDraft(result.id, result?.file_name || '')
+  }
+
+  uploadProgress.value = 100
+  setTimeout(() => {
+    uploadProgress.value = 0
+    successMessage.value = ''
+    ingestionStatusMessage.value = ''
+    ingestionNotebookID.value = ''
+    void loadNotebooks()
+  }, 2000)
+}
+
+async function handleBrowseNotebookUpload() {
+  uploadError.value = ''
+  successMessage.value = ''
+  ingestionStatusMessage.value = ''
+  ingestionNotebookID.value = ''
+  draftError.value = ''
+  uploadProgress.value = 25
+
+  try {
+    const result = await apiUploadNotebookFromPicker()
+    if (result?.canceled) {
+      uploadProgress.value = 0
+      return
+    }
+    uploadProgress.value = 75
+    await finalizeNotebookUploadResult(result)
+  } catch (error) {
+    successMessage.value = ''
+    uploadError.value = `Upload failed: ${error.message}`
+    uploadProgress.value = 0
+  }
+}
+
 async function uploadFile(file) {
   uploadError.value = ''
   successMessage.value = ''
@@ -535,13 +605,15 @@ async function uploadFile(file) {
     !file.name.endsWith('.txt')
   ) {
     uploadError.value = 'Invalid file type. Please upload PDF, MD, or TXT files.'
+    uploadProgress.value = 0
     return
   }
 
-  // Validate file size (75MB max)
-  const maxSize = 75 * 1024 * 1024
-  if (file.size > maxSize) {
-    uploadError.value = 'File too large. Maximum size is 75MB.'
+  // Crash-safety guard for drag-and-drop IPC serialization (Browse Files has no size limit).
+  if (file.size > SAFE_DROP_IPC_BYTES) {
+    const sizeMB = Math.round(file.size / (1024 * 1024))
+    uploadError.value = `This file is ${sizeMB} MB. Dragging files this large directly into the window can freeze or crash the app. Please click "Browse Files" instead — it streams directly from disk with no size limit.`
+    uploadProgress.value = 0
     return
   }
 
@@ -550,51 +622,16 @@ async function uploadFile(file) {
     const bytes = new Uint8Array(arrayBuffer)
     uploadProgress.value = 50
     const result = await apiUploadNotebook(Array.from(bytes), file.name)
-
-    if (result?.error) {
-      throw new Error(result.error)
-    }
-
-    if (result?.duplicate) {
-      uploadProgress.value = 100
-      showNotice(`Document already uploaded as "${result?.file_name || 'this textbook'}"`)
-      successMessage.value = `Found existing notebook: ${result?.file_name || ''}`
-      if (result?.id) {
-        await openSyllabusDraft(result.id, result?.file_name || '')
-      }
-      setTimeout(() => {
-        uploadProgress.value = 0
-        successMessage.value = ''
-        void loadNotebooks()
-      }, 2000)
-      return
-    }
-
-    if (result?.id) {
-      ingestionNotebookID.value = result.id
-    }
-
-    if (result?.status === 'chunked') {
-      ingestionStatusMessage.value = 'Chunking complete'
-    } else {
-      ingestionStatusMessage.value = 'Uploaded. Drafting syllabus for review...'
-    }
-    successMessage.value = `Upload successful${result?.file_name ? `: ${result.file_name}` : ''}`
-    if (result?.id) {
-      await openSyllabusDraft(result.id, result?.file_name || '')
-    }
-
-    uploadProgress.value = 100
-    setTimeout(() => {
-      uploadProgress.value = 0
-      successMessage.value = ''
-      ingestionStatusMessage.value = ''
-      ingestionNotebookID.value = ''
-      void loadNotebooks()
-    }, 2000)
+    await finalizeNotebookUploadResult(result)
   } catch (error) {
     successMessage.value = ''
-    uploadError.value = `Upload failed: ${error.message}`
+    const message = error instanceof Error ? error.message : String(error)
+    if (error instanceof RangeError || /memory|allocation/i.test(message)) {
+      uploadError.value =
+        'Not enough memory to drag-and-drop this file directly. Please click "Browse Files" instead — it streams directly from disk with no size limit.'
+    } else {
+      uploadError.value = `Upload failed: ${message}`
+    }
     uploadProgress.value = 0
   }
 }

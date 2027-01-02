@@ -23,12 +23,18 @@
       @click="$emit('open-pace-modal')"
     >
       <span class="pill-text">
-        <strong>{{ completedSessions }} / {{ targetSessions }}</strong> Reading Sessions Today
+        <template v-if="targetSessions > 0">
+          <strong>{{ completedSessions }} / {{ targetSessions }}</strong> Reading Sessions Today
+        </template>
+        <template v-else>
+          <strong>{{ completedSessions }}</strong> Reading {{ completedSessions === 1 ? 'Session' : 'Sessions' }} Today
+        </template>
       </span>
     </div>
 
     <!-- Days Left Pill -->
     <div
+      v-if="showDeadlinePill"
       class="telemetry-pill deadline-pill"
       :class="{ warning: pace.days_remaining <= 3 }"
       :title="`Target Exam Deadline: ${pace.deadline || 'Set'}`"
@@ -45,7 +51,12 @@
       @click="$emit('open-pace-modal')"
     >
       <span class="pill-text">
-        <strong>{{ completedSessions }} / {{ targetSessions }}</strong> Reading Sessions Today
+        <template v-if="targetSessions > 0">
+          <strong>{{ completedSessions }} / {{ targetSessions }}</strong> Reading Sessions Today
+        </template>
+        <template v-else>
+          <strong>{{ completedSessions }}</strong> Reading {{ completedSessions === 1 ? 'Session' : 'Sessions' }} Today
+        </template>
       </span>
     </div>
   </div>
@@ -62,11 +73,46 @@ const props = defineProps({
 
 defineEmits(['open-pace-modal'])
 
+function formatRate(val) {
+  if (val === undefined || val === null || Number.isNaN(Number(val))) return '0'
+  const num = Number(val)
+  return num % 1 === 0 ? String(num) : num.toFixed(1)
+}
+
 const feasibilityPillText = computed(() => {
   if (!props.pace) return 'Study Pace'
   const s = props.pace.feasibility_status
   if (s === 'DEADLINE_PASSED') {
     return 'Deadline passed'
+  }
+  if (s === 'AT_RISK') {
+    if (props.pace.days_remaining === 0) {
+      return 'Due today'
+    }
+    const cur = props.pace.current_daily_sessions
+    const req = props.pace.required_daily_sessions
+    if (cur !== undefined && req !== undefined && req > 0) {
+      return `Behind · ${formatRate(cur)}/d vs ${formatRate(req)}`
+    }
+    return 'Behind pace'
+  }
+  if (s === 'ON_TRACK') {
+    if (props.pace.days_gap !== undefined && props.pace.days_gap > 0) {
+      return `On track · ${props.pace.days_gap}d early`
+    }
+    if (props.pace.deadline && props.pace.projected_finish) {
+      try {
+        const d1 = new Date(props.pace.deadline).setHours(0, 0, 0, 0)
+        const d2 = new Date(props.pace.projected_finish).setHours(0, 0, 0, 0)
+        const diffDays = Math.round((d1 - d2) / 86400000)
+        if (diffDays > 0) {
+          return `On track · ${diffDays}d early`
+        }
+      } catch {
+        // Fallback
+      }
+    }
+    return 'On track'
   }
   if (s === 'UNCOVERED_WORKLOAD') {
     const uncovered = props.pace.uncovered_sessions
@@ -74,25 +120,6 @@ const feasibilityPillText = computed(() => {
       return `${uncovered} ${uncovered === 1 ? 'session' : 'sessions'} uncovered`
     }
     return props.pace.pace_label || 'Workload uncovered'
-  }
-  if (s === 'AT_RISK') {
-    return 'Pace at risk'
-  }
-  if (s === 'ON_TRACK') {
-    // Check if projected finish date is ahead of deadline
-    if (props.pace.deadline && props.pace.projected_finish) {
-      try {
-        const d1 = new Date(props.pace.deadline).setHours(0, 0, 0, 0)
-        const d2 = new Date(props.pace.projected_finish).setHours(0, 0, 0, 0)
-        const diffDays = Math.round((d1 - d2) / 86400000)
-        if (diffDays > 0) {
-          return `On track · ${diffDays}d buffer`
-        }
-      } catch {
-        // Fallback
-      }
-    }
-    return 'On track for deadline'
   }
   // Legacy / fallback checks
   const gap = props.pace.days_gap
@@ -113,9 +140,18 @@ const targetSessions = computed(() => {
   }
   if (props.pace && props.pace.sessions_per_day) {
     const val = Math.ceil(props.pace.sessions_per_day)
-    return val > 0 ? val : 2
+    return val > 0 ? val : 1
   }
-  return 2
+  return 0
+})
+
+const showDeadlinePill = computed(() => {
+  if (!props.pace || !props.pace.has_deadline) return false
+  if (props.pace.feasibility_status === 'DEADLINE_PASSED') return false
+  if (props.pace.days_remaining === undefined || props.pace.days_remaining === null) return false
+  if (props.pace.days_remaining < 0) return false
+  if (props.pace.feasibility_status === 'AT_RISK' && props.pace.days_remaining === 0) return false
+  return true
 })
 
 function formatDaysRemainingShort(days) {

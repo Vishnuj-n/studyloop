@@ -25,7 +25,7 @@ Returns a compact snapshot of the current study state for an optional `profile_i
 - **Streak & Gamification:** `current_streak_days`, `completed_today`, `streak_freezes_owned`, `total_xp`, `level`, `current_title`
 - **Queue & Flashcards:** `due_flashcards`, `pending_tasks`, `active_tasks`, and `next_task` (if a pending/next task exists)
 - **7-Day Pace & Library:** `reading_sessions_past_7_days`, `reading_words_past_7_days`, `active_notebooks`
-- **Non-Sensitive Settings (`schedule_and_goals`):** `study_start_time`, `study_end_time`, `study_slots_json`, `target_session_words`, `max_flashcards_per_session`, `max_active_notebooks`, `rag_enabled`, `rag_search_available`
+- **Non-Sensitive Settings (`schedule_and_goals`):** `study_start_time`, `study_end_time`, `study_slots_json`, `reminders_enabled`, `target_session_words`, `max_flashcards_per_session`, `max_active_notebooks`, `rag_enabled`, `rag_search_available`
 
 ### 2. `list_books`
 Lists notebooks/books with optional `status` (case-insensitive match against `study_status` or `status`) and `profile_id` filters. Returns `count` and `books[]` with:
@@ -47,7 +47,22 @@ Returns recent study activity, optionally scoped by `notebook_id` (with `limit` 
 - `total_reading_logs` and `reading_logs[]` (from `GetReadingTaskHistory`)
 - `quiz_attempts[]` (from `GetRecentQuizAttempts`)
 
-### 6. `search_knowledge` *(conditional)*
+### 6. `get_due_flashcard_summary` *(v1.2)*
+Returns exact due flashcard totals (`unlinked_due`, `in_session_pending`, `total_due` — matching `get_study_status`) plus a compact per-book/deck breakdown (`decks[]`: `notebook_id`, `notebook_title`, `total_cards`, `due_cards`, `suspended_cards`, `is_all_suspended`) sorted by `due_cards` descending. Card prompts, answers, and `state_json` are omitted.
+
+### 7. `update_study_schedule` *(v1.2 — write)*
+Updates daily study schedule configuration and optional targets while preserving all unrelated settings (including `cloud_api_token`):
+- Accepts either `slots[]` (`{name, start, end}` in 24-hour `HH:MM`, synced to `study_start_time`/`study_end_time` from `slots[0]`) **or** legacy `study_start_time`/`study_end_time` (only allowed when 0–1 slots are configured, to avoid desyncing `study_slots_json`).
+- Accepts optional `reminders_enabled` (controls OS-level study schedule notifications), `target_session_words` (> 0), and `max_flashcards_per_session` (> 0).
+- Returns updated `schedule_and_goals` and a note that a running desktop app picks up schedule changes on next Settings refresh or restart (since `syncScheduler()` runs in memory inside the desktop app).
+
+### 8. `update_book_priority` *(v1.2 — write)*
+Updates a notebook's queue priority (`1`–`10`, validated strictly with no silent clamping). Returns an error if the notebook does not exist.
+
+### 9. `update_book_status` *(v1.2 — write)*
+Updates a notebook's `study_status` (`active`, `dormant`, or `completed`). Activating enforces the configured `max_active_notebooks` limit via `UpdateNotebookStudyStatus`.
+
+### 10. `search_knowledge` *(conditional)*
 Semantic RAG search over indexed book/notebook chunks. **Registered only when RAG is enabled and ready** (otherwise omitted from `ListTools`):
 - Requires `query` and at least one of `notebook_id` or `topic_id` (`top_k` defaults to `5`, capped at `20`).
 - Returns `count` and `results[]` (`chunk_id`, `topic_id`, `page_num`, `score`, `text`).

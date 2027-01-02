@@ -170,6 +170,76 @@ describe('Dashboard.vue Integration', () => {
     expect(sessionPill.text()).toContain('2 / 3 Reading Sessions Today')
   })
 
+  it('hides redundant deadline pill when feasibility_status is DEADLINE_PASSED', async () => {
+    appApi.getProfileDailyPace.mockResolvedValue({
+      has_deadline: true,
+      feasibility_status: 'DEADLINE_PASSED',
+      days_remaining: 0,
+      sessions_per_day: 2,
+      daily_pace: 900,
+    })
+    appApi.getDashboardOverview.mockResolvedValue(makeOverview())
+
+    const wrapper = mount(Dashboard)
+    await flushPromises()
+
+    expect(wrapper.find('.feasibility-pill').text()).toContain('Deadline passed')
+    expect(wrapper.find('.deadline-pill').exists()).toBe(false)
+  })
+
+  it('shows 7-day pace comparison when feasibility_status is AT_RISK', async () => {
+    appApi.getProfileDailyPace.mockResolvedValue({
+      has_deadline: true,
+      feasibility_status: 'AT_RISK',
+      days_remaining: 5,
+      current_daily_sessions: 0.5,
+      required_daily_sessions: 2,
+      daily_pace: 900,
+    })
+    appApi.getDashboardOverview.mockResolvedValue(makeOverview())
+
+    const wrapper = mount(Dashboard)
+    await flushPromises()
+
+    expect(wrapper.find('.feasibility-pill').text()).toContain('Behind · 0.5/d vs 2')
+    expect(wrapper.find('.deadline-pill').text()).toContain('5d left')
+  })
+
+  it('shows Due today without duplicate deadline pill when days_remaining is 0', async () => {
+    appApi.getProfileDailyPace.mockResolvedValue({
+      has_deadline: true,
+      feasibility_status: 'AT_RISK',
+      days_remaining: 0,
+      required_daily_sessions: 2,
+      daily_pace: 900,
+    })
+    appApi.getDashboardOverview.mockResolvedValue(makeOverview())
+
+    const wrapper = mount(Dashboard)
+    await flushPromises()
+
+    expect(wrapper.find('.feasibility-pill').text()).toContain('Due today')
+    expect(wrapper.find('.deadline-pill').exists()).toBe(false)
+  })
+
+  it('shows days early when ON_TRACK with positive days_gap', async () => {
+    appApi.getProfileDailyPace.mockResolvedValue({
+      has_deadline: true,
+      feasibility_status: 'ON_TRACK',
+      days_remaining: 10,
+      days_gap: 3,
+      required_daily_sessions: 1,
+      daily_pace: 500,
+    })
+    appApi.getDashboardOverview.mockResolvedValue(makeOverview())
+
+    const wrapper = mount(Dashboard)
+    await flushPromises()
+
+    expect(wrapper.find('.feasibility-pill').text()).toContain('On track · 3d early')
+    expect(wrapper.find('.deadline-pill').text()).toContain('10d left')
+  })
+
   it('reloads agenda when profile-switched or settings-updated is dispatched', async () => {
     appApi.getDashboardOverview.mockResolvedValue(makeOverview())
     const wrapper = mount(Dashboard)

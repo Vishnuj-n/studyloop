@@ -36,7 +36,7 @@
           <div class="section-label-row">
             <span class="section-badge">CAPACITY STATUS</span>
             <span v-if="pace?.deadline" class="deadline-tag">
-              Target: {{ formatDate(pace.deadline) }} ({{ pace.days_remaining }}d left)
+              Target: {{ formatDate(pace.deadline) }} ({{ deadlineTagText }})
             </span>
           </div>
 
@@ -330,6 +330,14 @@ async function toggleSelfPaced() {
 const isDeadlinePassed = computed(() => props.pace?.feasibility_status === 'DEADLINE_PASSED')
 const uncoveredCount = computed(() => props.pace?.uncovered_sessions || 0)
 
+const deadlineTagText = computed(() => {
+  const days = props.pace?.days_remaining
+  if (days === undefined || days === null) return ''
+  if (days < 0) return `${Math.abs(days)}d overdue`
+  if (days === 0) return 'due today'
+  return `${days}d left`
+})
+
 const projectedFinishSubtext = computed(() => {
   if (!props.pace?.projected_finish) return 'At recent weekly rhythm'
   if (!props.pace?.deadline || isSelfPaced.value) return 'At recent weekly rhythm'
@@ -374,7 +382,7 @@ const statusExplanation = computed(() => {
   }
   const s = props.pace?.feasibility_status
   if (s === 'DEADLINE_PASSED') {
-    return 'Your target exam date has arrived with remaining sessions. You can adjust your plan or switch to self-paced.'
+    return 'Your target exam date has passed with remaining sessions. You can adjust your deadline or switch to self-paced.'
   }
   if (s === 'UNCOVERED_WORKLOAD') {
     const rem = props.pace?.remaining_sessions || 0
@@ -382,12 +390,17 @@ const statusExplanation = computed(() => {
     return `${rem} sessions remaining, but only ${win} study windows scheduled before deadline, leaving ~${uncoveredCount.value} sessions uncovered.`
   }
   if (s === 'AT_RISK') {
-    return `Your schedule has sufficient windows, but your recent pace (~${props.pace?.sessions_past_7_days || 0} sess/week) is lower than required.`
+    if (props.pace?.days_remaining === 0) {
+      return `Your target date is today with ${props.pace?.remaining_sessions || 0} remaining sessions to finish.`
+    }
+    const cur = props.pace?.current_daily_sessions ?? 0
+    const req = props.pace?.required_daily_sessions ?? 0
+    return `Your 7-day pace (~${cur}/day) is below the ${req}/day needed to finish by your target date.`
   }
   if (s === 'ON_TRACK') {
-    return 'Your current workload fits your scheduled routine and matches your recent study rhythm.'
+    return 'Your 7-day reading pace meets or exceeds what is needed to finish by your target date.'
   }
-  return 'Your scheduled routine has enough windows to cover all remaining sessions. Complete 2+ sessions to calculate your projected finish date.'
+  return 'Complete at least 2 sessions in the past 7 days to estimate your pace and projected finish date.'
 })
 
 const totalScheduledTime = computed(() => {

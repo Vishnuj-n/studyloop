@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"ai-tutor/internal/embeddings"
+	"ai-tutor/internal/utils"
 
 	"github.com/google/uuid"
 	pdfreader "github.com/ledongthuc/pdf"
@@ -59,7 +60,7 @@ func NewService(uploadDir string, opts ...Option) *Service {
 	s := &Service{
 		config: UploadConfig{
 			UploadDir:   uploadDir,
-			MaxFileSize: 75 * 1024 * 1024, // 75MB default
+			MaxFileSize: 0, // 0 = no arbitrary size limit
 		},
 		readFile: os.ReadFile,
 		openPDF:  pdfreader.Open,
@@ -106,8 +107,8 @@ func (s *Service) SaveUploadedFile(fileData []byte, fileName string) (*UploadRes
 		return nil, err
 	}
 
-	// Check file size
-	if int64(len(fileData)) > s.config.MaxFileSize {
+	// Check file size only when a caller explicitly configures a limit
+	if s.config.MaxFileSize > 0 && int64(len(fileData)) > s.config.MaxFileSize {
 		return nil, fmt.Errorf("file too large: %d bytes (max %d)", len(fileData), s.config.MaxFileSize)
 	}
 
@@ -141,7 +142,7 @@ func (s *Service) SaveUploadedFileFromPath(sourcePath string) (*UploadResult, er
 	if info.IsDir() {
 		return nil, fmt.Errorf("file path points to a directory")
 	}
-	if info.Size() > s.config.MaxFileSize {
+	if s.config.MaxFileSize > 0 && info.Size() > s.config.MaxFileSize {
 		return nil, fmt.Errorf("file too large: %d bytes (max %d)", info.Size(), s.config.MaxFileSize)
 	}
 
@@ -153,38 +154,9 @@ func (s *Service) SaveUploadedFileFromPath(sourcePath string) (*UploadResult, er
 
 	id, destinationPath := s.buildUploadPath(ext)
 
-	source, err := os.Open(sourcePath)
+	copied, err := utils.CopyFile(sourcePath, destinationPath, s.config.MaxFileSize)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open source file: %w", err)
-	}
-	defer func() { _ = source.Close() }()
-	fi, err := source.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("failed to stat source file: %w", err)
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("source file is not a regular file")
-	}
-	if fi.Size() > s.config.MaxFileSize {
-		return nil, fmt.Errorf("file too large: %d bytes (max %d)", fi.Size(), s.config.MaxFileSize)
-	}
-
-	destination, err := os.OpenFile(destinationPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create destination file: %w", err)
-	}
-	defer func() { _ = destination.Close() }()
-
-	copied, err := io.CopyN(destination, source, fi.Size())
-	if err != nil {
-		_ = destination.Close()
-		_ = os.Remove(destinationPath)
-		return nil, fmt.Errorf("failed to copy file: %w", err)
-	}
-	if copied != fi.Size() {
-		_ = destination.Close()
-		_ = os.Remove(destinationPath)
-		return nil, fmt.Errorf("failed to copy file: copied %d bytes, expected %d", copied, fi.Size())
+		return nil, err
 	}
 
 	return &UploadResult{
@@ -192,7 +164,7 @@ func (s *Service) SaveUploadedFileFromPath(sourcePath string) (*UploadResult, er
 		FileName: fileName,
 		FilePath: destinationPath,
 		FileType: fileType,
-		Size:     fi.Size(),
+		Size:     copied,
 	}, nil
 }
 

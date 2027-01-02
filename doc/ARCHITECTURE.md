@@ -15,7 +15,7 @@ Advanced learning systems = **"Data, not Engines."** Create queue tasks but no o
 Canonical checkpoint flow:
 Dashboard -> Reader -> Quiz -> Dashboard
 
-Reader completes reading task only. Backend generates + activates QUIZ follow-up task. Dashboard regains ownership after quiz submission + evaluation. Reader → Quiz transition allowed only for generated follow-up quiz tasks and only through queue loop.
+Reader completes reading task only. Backend generates + inserts a `PENDING` QUIZ follow-up task. Dashboard regains ownership after quiz submission + evaluation. Reader → Quiz transition allowed only for generated follow-up quiz tasks and only through queue loop.
 
 **SQLite = source of truth.**
 
@@ -28,8 +28,8 @@ Reader completes reading task only. Backend generates + activates QUIZ follow-up
 
 ### How
 
-- Go + Wails host core services + desktop runtime
-- Vue multi-page UI invokes typed backend commands
+- Go + Wails v3 (`v3.2.0`) `application.Service` host core services + desktop runtime (with native `AdditionalBrowserArgs` in `main.go`, multi-window, global shortcuts, OS notifications, system tray, and optional headless server mode via `wails3 task build:server`)
+- Vue multi-page UI invokes typed backend commands via generated `frontend/bindings/` and `@wailsio/runtime`
 - **SQLite `study_queue` table drives all user flows**
 - SQLite + sqlite-vec store topic-scoped embeddings locally
 - ONNX Runtime for local embedding inference via `yalue/onnxruntime_go`
@@ -303,7 +303,7 @@ SQLite extensions are connection-scoped. Multiple DB connections → only first 
 
 **Implementation:**
 - **Database Layer**: `GetCompletedTaskTimes()` in `internal/db/study_queue_repo.go` queries all completed task timestamps
-- **Backend Logic**: `GetStreakState(timezoneOffsetMinutes int)` in `app_study.go` computes streaks with timezone alignment
+- **Backend Logic**: Unexported `getStreakState(timezoneOffsetMinutes int)` in `app_study.go` computes streaks with timezone alignment and is bundled into `GetDashboardOverview`
 - **Frontend**: Calendar widget in `Dashboard.vue` with dynamic month layout, active day highlighting, streak metrics
 
 **Features:**
@@ -321,7 +321,7 @@ SQLite extensions are connection-scoped. Multiple DB connections → only first 
 ### Structured Study Notes & Auto-Generation System
 
 **Deterministic File-Based Notes Architecture:**
-- **Storage**: Clean Markdown files organized hierarchically on disk in `dev_data/notes/<Notebook>/<Topic>/` (dev) or `%APPDATA%/Studyloop/notes/` (prod).
+- **Storage**: Clean Markdown files organized hierarchically on disk in `dev_data/notes/<Notebook>/<Topic>_<topicID>/` (dev) or `%APPDATA%/Studyloop/notes/` (prod). Falls back to legacy `<Notebook>/<Topic>/` if the legacy folder already exists and the suffixed folder does not.
 - **Session Note Granularity**: Notes are keyed to deterministic reading session page ranges (`pages_<start>_<end>.md`) or whole-topic summaries (`chapter_summary.md`), with dedicated nested `assets/` folders for pasted images and diagrams.
 - **YAML Frontmatter Metadata**: Files embed standardized frontmatter (`id`, `notebook_id`, `notebook_title`, `topic_id`, `topic_title`, `start_page`, `end_page`, `last_reviewed_at`, `created_at`, `updated_at`).
 - **User Annotation Preservation**: When regenerating notes with AI, any user-authored content under `## My Notes` or manual annotations is detected and preserved automatically.
@@ -336,12 +336,12 @@ SQLite extensions are connection-scoped. Multiple DB connections → only first 
 ### Rewards, Gamification & Pet Companion System
 
 **Dual-Track Progression & Economy:**
-- **XP & Narrative Rank Titles**: Experience points earned from completing reading sessions, passing quizzes, reviewing flashcards, and milestone exams (`user_gamification.total_xp`). Levels scale dynamically, unlocking narrative titles (`The Apprentice`, `The Scholar`, `The Grand Archon`, etc.).
+- **XP & Narrative Rank Titles**: Experience points earned from completing reading sessions, passing quizzes, reviewing flashcards, and milestone exams (`user_gamification.total_xp`). Levels scale dynamically, unlocking 9 narrative title tiers (each with sub-tiers `I`–`X`): `The Apprentice`, `The Scholar`, `The Inquisitor`, `The Archivist`, `The Polymath`, `The Grandmaster`, `The Paragon`, `The Luminary`, and `The Mythic Sage`.
 - **Study Coins & Rewards Shop**: Earned via daily tasks and loot chests, spendable on cosmetic themes, streak freeze shields (capped at 2 max, rate-limited to 1/week), and companion pet unlocks.
 - **Mystery Loot Boxes**: Task completions award tier-based loot boxes (`pending_loot_boxes`: `BRONZE`, `SILVER`, `GOLD`, `MYTHIC`) with drop animations and random distributions of XP, coins, or streak freeze items.
 - **Floating Study Pet Companion**:
   - Interactive companion avatar rendered on screen during study sessions (`FloatingPet.vue`, `PetAvatar.vue`).
-  - **Pet Sanctuary**: Dedicated sanctuary hub (`PetSanctuaryView.vue`) supporting multiple companion species (cat, dog, fox, dragon, etc.) with customizable unlockable skins and idle/study mood animations.
+  - **Pet Sanctuary**: Dedicated sanctuary hub (`PetSanctuaryView.vue`) supporting 3 companion species (`cat` / Mochi, `dog` / Buster, `fox` / Rusty) with customizable unlockable skins and idle/study mood animations.
   - **Mood & Interaction**: Pet reacts dynamically to active study timers, quiz success streaks, and focus milestones.
 
 ### Cloud Sync with Stable Identifiers (2026-06-28)
@@ -358,7 +358,7 @@ SQLite extensions are connection-scoped. Multiple DB connections → only first 
 `review_log.reference_id` → `flashcards.id` (get `source_chunk_id`) → `chunks.id` (get `page_num`) → `notebook_topics.topic_id` (get `notebook_id`) → `notebooks.file_path` (get `filepath.Base()`)
 
 **Delta Sync:**
-- `GetUnsentReviewLogs()` in `internal/db/fsrs_review_log_repo.go` fetches only unsent events
+- `GetReviewLogsSince()` and `GetReviewLogsSinceWithFileInfo()` in `internal/db/flashcard_repo.go` fetch only unsent events (`reviewed_at > since`), with the latter joining chunk and notebook data for `file_hash` and `page_num`
 - Eliminates duplicates + provides file hash + page number for cloud sync
 - `SetLastSyncedAt()` updates timestamp after successful sync
 
@@ -372,15 +372,12 @@ Explicit state transitions:
 
 ```
 PENDING → ACTIVE (when user opens task)
+ACTIVE → RESERVED (when reserved via ReserveTask)
+RESERVED → ACTIVE (reverted via RevertTaskReservation or RecoverReservedTasks after unexpected exit)
 ACTIVE → COMPLETED (on successful completion)
 ACTIVE → SKIPPED (on user bypass)
 ACTIVE → FAILED (on quiz generation error)
 ```
-
-**Crash Recovery:**
-- ACTIVE tasks older than 30-minute timeout revert to PENDING on startup
-- Ensures restart-safe queue recovery
-- `activated_at` timestamp tracks activation time
 
 ### Study Transitions
 
@@ -416,6 +413,7 @@ Adaptive Window Logic:
 1. Convert reading budget into token budget
 2. Incrementally accumulate pages using per-page token counts
 3. Stop once accumulated tokens approach target workload
+4. **Semantic window extension**: `ensurePendingReadingTaskForNotebookInternal` (`internal/db/study_queue_repo.go`) checks up to `+3` additional pages and absorbs a next page when it has at least `50` words (when known), stays within the word ceiling, and `GetPageBoundaryCosineSimilarityTx >= 0.85`
 4. Preserve ClampWindowPages behavior near topic end
 5. Fall back to page heuristics if token data unavailable
 
@@ -491,9 +489,8 @@ Minimal provider interface for OpenAI-compatible APIs. **Interactive generation 
 
 ### Why
 
-- Background indexing and ingestion may run independently of explicit queue transitions
-- No async orchestration
-- No hidden goroutines
+- Background indexing, ingestion, chunk compression, and auto-generated study notes may run in background goroutines (e.g., `InitializeReadingSession` / `CompleteReading` in `internal/app/app_study_reading.go`) independently of explicit queue transitions
+- No async queue orchestration
 - Deterministic MVP > premature optimization
 - Cost optimization via model tiering
 
@@ -627,7 +624,6 @@ Generated follow-up quiz tasks may mount immediately after Reader completion if 
 
 All queue mutations MUST originate from:
 - Explicit user actions (clicking complete, skip)
-- Deterministic startup recovery (timeout stale ACTIVE tasks)
 - Synchronous completion flows (task A completes → task B inserted)
 
 **Prohibited:**
@@ -723,3 +719,21 @@ Optional capabilities (e.g. YouTube audio extraction, advanced scraping) can be 
 - **PyArmor Protection**: To protect intellectual property (such as proprietary parsing algorithms), extension Python scripts can be distributed via PyArmor obfuscation, while remaining executable via the standard Python interpreter created by `uv`.
 - **Pre-Toggle Verification**: Before enabling an extension in the UI, the Go backend runs a readiness check (smoke test). If `uv` fails to build the virtual environment or dependencies are missing, the UI gracefully blocks the toggle, preventing runtime crashes.
 - **Interface**: Wails Go API handles downloading the ZIP manifest, setting up `uv venv`, and delegating input/output to the python entry point. The extension merely prints structured data (or status) to STDOUT.
+
+## 14. Studyloop MCP Server (`cmd/studyloop-mcp/`)
+
+Standalone stdio MCP server (`github.com/modelcontextprotocol/go-sdk/mcp`, server name `"studyloop"`, version `1.0.0`) that exposes the local SQLite study database (`STUDYLOOP_DB_PATH` or `appRuntime.ResolveDBPath()`) to external MCP clients without requiring the desktop GUI.
+
+**Always-registered tools:**
+- `get_study_status` — compact snapshot of streak, XP/level, due flashcards, queue counts, next task, 7-day pace, active notebooks, and schedule/goals
+- `list_books` — notebooks/books with status, indexing status, priority, and counts
+- `list_tasks` — active and/or pending study queue tasks in priority order
+- `list_profiles` — non-sensitive study profiles
+- `get_study_logs` — recent reading task history and quiz attempts
+- `get_due_flashcard_summary` — exact due totals and per-deck breakdown
+- `update_study_schedule` — update daily study slots/times, reminders, and targets
+- `update_book_priority` — update a notebook's queue priority (1–10)
+- `update_book_status` — update a notebook's `study_status` (`active`, `dormant`, `completed`)
+
+**Conditionally registered tool:**
+- `search_knowledge` — semantic RAG search over indexed chunks; registered only when `rag_enabled` is true in `user_settings`, `sqlite-vec` is loaded, and `STUDYLOOP_ONNX_MODEL_PATH`, `STUDYLOOP_ONNX_TOKENIZER_PATH`, and `STUDYLOOP_ONNX_RUNTIME_PATH` are configured and loadable.

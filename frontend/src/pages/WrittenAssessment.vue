@@ -202,61 +202,7 @@
           </span>
         </div>
 
-        <!-- 1-turn non-spoiling follow-up probe when initial score < 8/10 -->
-        <div v-if="showFollowUpProbe" class="follow-up-probe">
-          <p v-if="result.score >= 7" class="probe-status-note">
-            Your initial answer already meets the passing threshold — answering this quick follow-up lets you strengthen it before finalizing.
-          </p>
-          <p v-else class="probe-status-note">
-            Quick follow-up probe — fill in the missing piece before retrying.
-          </p>
-          <div v-if="question?.prompt || result.prompt" class="probe-context">
-            <span class="field-label">Original Question</span>
-            <p class="probe-context__prompt">{{ question?.prompt || result.prompt }}</p>
-            <details v-if="userAnswer.trim()" class="attempt-details">
-              <summary class="attempt-details__summary">View your Attempt 1 answer</summary>
-              <p class="attempt-details__text">{{ userAnswer }}</p>
-            </details>
-          </div>
-          <p v-if="result.probeHint" class="probe-hint"><strong>Focus:</strong> {{ result.probeHint }}</p>
-          <p class="question-prompt">{{ result.probeQuestion }}</p>
-          <div class="answer-field">
-            <label class="field-label" for="wa-followup">Your Follow-up / Clarification</label>
-            <textarea
-              id="wa-followup"
-              v-model="followUpAnswer"
-              class="ghost-textarea"
-              rows="4"
-              placeholder="Speak or type just the missing piece (or clarify your point)…"
-              spellcheck="true"
-              autocomplete="off"
-              :disabled="scoring"
-            />
-            <p class="field-reassurance">
-              2–4 plain sentences is plenty. Dictate with <kbd class="kbd-badge">{{ sttShortcut }}</kbd>.
-            </p>
-          </div>
-          <div class="form-footer">
-            <button
-              id="wa-reveal-feedback-btn"
-              class="ghost-btn"
-              :disabled="scoring"
-              @click="revealFullFeedback"
-            >
-              Show full feedback
-            </button>
-            <button
-              id="wa-submit-followup-btn"
-              class="primary-btn"
-              :disabled="!canSubmitFollowUp"
-              @click="submitFollowUp"
-            >
-              {{ scoring ? 'Re-scoring…' : 'Submit Follow-up' }}
-            </button>
-          </div>
-        </div>
-
-        <div v-else class="result-panel__feedback-wrap">
+        <div class="result-panel__feedback-wrap">
           <!-- eslint-disable-next-line vue/no-v-html -->
           <div class="result-panel__feedback" v-html="renderedFeedbackMain"></div>
           <details
@@ -270,7 +216,7 @@
           </details>
         </div>
 
-        <p v-if="!showFollowUpProbe && remediationStatusMessage" class="remediation-status-msg">
+        <p v-if="remediationStatusMessage" class="remediation-status-msg">
           {{ remediationStatusMessage }}
         </p>
 
@@ -278,7 +224,7 @@
           <p class="state-text">{{ error }}</p>
         </article>
 
-        <div v-if="!showFollowUpProbe" class="form-footer">
+        <div class="form-footer">
           <button
             id="wa-dashboard-btn"
             class="primary-btn"
@@ -305,7 +251,6 @@ import {
   generateComprehensiveExam,
   createInstantExamQuestion,
   scoreShortAnswer,
-  scoreShortAnswerFollowUp,
   completeExaminerTask,
   generateFlashcards,
 } from '../services/appApi.js'
@@ -325,8 +270,6 @@ const navigatingAway = ref(false)
 const error = ref('')
 const question = ref(null)
 const userAnswer = ref('')
-const followUpAnswer = ref('')
-const feedbackRevealed = ref(false)
 const taskCompleted = ref(false)
 const flashcardError = ref(false)
 const instantPromptIndex = ref(0)
@@ -356,13 +299,8 @@ function persistSessionState() {
     const payload = {
       question: question.value,
       userAnswer: userAnswer.value,
-      followUpAnswer: followUpAnswer.value,
-      feedbackRevealed: feedbackRevealed.value,
       initialScore: result.value?.initialScore ?? null,
       result: result.value,
-      probeHint: result.value?.probeHint || '',
-      probeQuestion: result.value?.probeQuestion || '',
-      showFollowUpProbe: showFollowUpProbe.value,
       taskCompleted: taskCompleted.value,
     }
     sessionStorage.setItem(sessionStorageKey.value, JSON.stringify(payload))
@@ -413,8 +351,6 @@ function restoreSessionState() {
     if (!saved || (!saved.question && !saved.result)) return false
     question.value = saved.question || null
     userAnswer.value = saved.userAnswer || ''
-    followUpAnswer.value = saved.followUpAnswer || ''
-    feedbackRevealed.value = Boolean(saved.feedbackRevealed)
     taskCompleted.value = Boolean(saved.taskCompleted)
     result.value = saved.result || null
     if (result.value && saved.initialScore !== null && saved.initialScore !== undefined) {
@@ -427,7 +363,7 @@ function restoreSessionState() {
 }
 
 watch(
-  [question, userAnswer, followUpAnswer, feedbackRevealed, result, taskCompleted],
+  [question, userAnswer, result, taskCompleted],
   () => {
     schedulePersistSessionState()
   },
@@ -509,10 +445,6 @@ const dashboardButtonLabel = computed(() => {
 })
 
 const canSubmit = computed(() => userAnswer.value.trim().length > 0 && !scoring.value)
-
-const showFollowUpProbe = computed(() => false)
-
-const canSubmitFollowUp = computed(() => followUpAnswer.value.trim().length > 0 && !scoring.value)
 
 const formattedScore = computed(() => {
   const s = result.value?.score
@@ -736,8 +668,6 @@ async function useInstantPrompt() {
   flashcardError.value = false
   result.value = null
   userAnswer.value = ''
-  followUpAnswer.value = ''
-  feedbackRevealed.value = false
   taskCompleted.value = false
   loading.value = true
   try {
@@ -815,52 +745,6 @@ async function maybeFinalizeQuizTask() {
   }
 }
 
-async function revealFullFeedback() {
-  feedbackRevealed.value = true
-  if (result.value) {
-    await maybeFinalizeQuizTask()
-  }
-}
-
-async function submitFollowUp() {
-  if (!question.value || !result.value || !followUpAnswer.value.trim()) return
-  error.value = ''
-  scoring.value = true
-  try {
-    const res = await scoreShortAnswerFollowUp(
-      question.value.questionId,
-      userAnswer.value.trim(),
-      followUpAnswer.value.trim(),
-      result.value.probeQuestion || ''
-    )
-    if (res.error) {
-      error.value = res.error
-      return
-    }
-    const initialScore = result.value.score
-    result.value = {
-      questionId: res.question_id,
-      prompt: res.prompt,
-      score: res.score,
-      initialScore,
-      followUpUsed: true,
-      feedback: res.feedback,
-      probeHint: '',
-      probeQuestion: '',
-      flashcardsPending: false,
-      remediationAction: '',
-      followUpTaskId: '',
-    }
-    feedbackRevealed.value = true
-    await maybeFinalizeQuizTask()
-    scrollToTop()
-  } catch (e) {
-    error.value = e?.message ?? 'Follow-up scoring failed.'
-  } finally {
-    scoring.value = false
-  }
-}
-
 async function submitAnswer() {
   if (!question.value || !userAnswer.value.trim()) return
   if (!question.value.questionId) {
@@ -875,8 +759,6 @@ async function submitAnswer() {
       error.value = res.error
       return
     }
-    const hasProbe = res.score < 8 && Boolean(res.probe_question)
-    feedbackRevealed.value = !hasProbe
     result.value = {
       questionId: res.question_id,
       prompt: res.prompt,
@@ -884,15 +766,11 @@ async function submitAnswer() {
       initialScore: res.score,
       followUpUsed: false,
       feedback: res.feedback,
-      probeHint: res.probe_hint || '',
-      probeQuestion: res.probe_question || '',
       flashcardsPending: false,
       remediationAction: '',
       followUpTaskId: '',
     }
-    if (!hasProbe) {
-      await maybeFinalizeQuizTask()
-    }
+    await maybeFinalizeQuizTask()
     scrollToTop()
   } catch (e) {
     error.value = e?.message ?? 'Scoring failed.'
@@ -914,8 +792,6 @@ function reset() {
   question.value = null
   result.value = null
   userAnswer.value = ''
-  followUpAnswer.value = ''
-  feedbackRevealed.value = false
   taskCompleted.value = false
   flashcardError.value = false
   error.value = ''
@@ -1428,15 +1304,6 @@ function reset() {
   flex-wrap: wrap;
 }
 
-.follow-up-probe {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--surface-container-low);
-}
-
 .config-panel__status {
   margin: 0;
   font-size: 13px;
@@ -1450,48 +1317,6 @@ function reset() {
   color: var(--muted-text);
 }
 
-.probe-status-note {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--on-surface);
-}
-
-.probe-context {
-  display: grid;
-  gap: 6px;
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--surface-container-lowest);
-  border: 1px solid var(--outline-variant);
-}
-
-.probe-context__prompt {
-  margin: 0;
-  font-size: 14px;
-  color: var(--on-surface);
-  line-height: 1.5;
-}
-
-.attempt-details {
-  margin-top: 4px;
-}
-
-.attempt-details__summary {
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted-text);
-}
-
-.attempt-details__text {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--muted-text);
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-
 .remediation-status-msg {
   margin: 0;
   padding: 10px 14px;
@@ -1500,12 +1325,6 @@ function reset() {
   font-size: 13px;
   font-weight: 600;
   color: var(--on-surface);
-}
-
-.probe-hint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted-text);
 }
 
 /* ── Responsive ───────────────────────────────── */

@@ -27,6 +27,7 @@
   - Use `go test -short ./internal/...` for rapid (<2s) whole-repo unit test verification during development.
   - Full `go test ./internal/...` must pass before final commits and PR merges.
 - **Fast Codebase Search**: Never run `rg` from the repo root with `--hidden` or `--no-ignore` (it stalls walking ~47k+ files in `extensions/` and `node_modules/`). Prefer `git grep` for tracked files, or scope `rg` to target directories (e.g., `internal/`, `cmd/`, `frontend/src/`).
+- **New Frontend Features**: Place new feature-specific pages, components, composables, and specs under `frontend/src/features/<name>/` rather than growing the flat `components/` folder (leave existing files in place unless refactoring). See `doc/AGENT_MAP.md` for the Frontend Feature Map.
 
 ---
 

@@ -51,7 +51,7 @@ Keep these fixes in a **separate branch/PR** from `feat/examiner-only-recall`, s
    - **Fix:** Require ≥1 diagnostic check attempt for in-app rescue (label external rescue as self-attested without Ace loot). Award recovery XP strictly below first-try mastery (or grant bonus only on passing the re-quiz).
 
 3. **Socratic Rescue turn-1 RAG queries boilerplate, drops context, contradicts `TutorDuck` wrapper, and ignores `route.query.prompt` (Critical)**
-   - **Files:** `internal/study/socratic.go:20-38,102-117,274-344,459-479`, `internal/study/prompt_service.go:166-184`, `frontend/src/pages/QuizAnalysis.vue:776-786`, `frontend/src/pages/Socratic.vue:303-313`
+   - **Files:** `internal/study/socratic.go:20-38,102-117,274-344,459-479`, `internal/study/prompt_service.go:166-184`, `frontend/src/features/quiz/QuizRemediationPanel.vue`, `frontend/src/pages/Socratic.vue:303-313`
    - **Fix:** Seed turn-1 RAG with actual failed question prompts + answers; keep a compact missed-concept checklist across turns; bypass `TutorDuck` wrapper when using explicit `direct`/`detailed`/`rescue` instructions; wire `route.query.prompt` in `Socratic.vue`.
 
 4. **`EvaluateFeynmanReflection` still silently returns `"Solid Understanding"` on malformed JSON (High)**

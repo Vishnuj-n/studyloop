@@ -524,7 +524,7 @@ func TestTriggerCloudSyncRetriesAndFailSafe(t *testing.T) {
 
 	if _, err := testRepo.ExecForTest(`
 		UPDATE user_settings
-		SET cloud_sync_url = ?, cloud_api_token = 'token'
+		SET cloud_sync_url = ?, cloud_api_token = 'token', classroom_code = 'TESTCLASS'
 		WHERE id = 1
 	`, server.URL); err != nil {
 		t.Fatalf("failed to update user settings: %v", err)
@@ -612,7 +612,7 @@ func TestSyncDoesNotMutateStudyQueue(t *testing.T) {
 	}))
 	defer serverFail.Close()
 
-	if _, err := testRepo.ExecForTest(`UPDATE user_settings SET cloud_sync_url = ? WHERE id = 1`, serverFail.URL); err != nil {
+	if _, err := testRepo.ExecForTest(`UPDATE user_settings SET cloud_sync_url = ?, classroom_code = 'TESTCLASS' WHERE id = 1`, serverFail.URL); err != nil {
 		t.Fatalf("failed to update user settings: %v", err)
 	}
 
@@ -650,6 +650,35 @@ func TestSyncDoesNotMutateStudyQueue(t *testing.T) {
 	}
 	if afterSuccessCount != initialCount {
 		t.Fatalf("architectural invariant violated: sync success mutated study_queue (expected %d, got %d)", initialCount, afterSuccessCount)
+	}
+}
+
+// TestTriggerCloudSyncSkipsLocalProfileWhenGlobalURLSet verifies that a global
+// cloud_sync_url left in user_settings does not trigger classroom sync when the
+// active profile has no classroom_code.
+func TestTriggerCloudSyncSkipsLocalProfileWhenGlobalURLSet(t *testing.T) {
+	initTestDB(t)
+
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	if _, err := testRepo.ExecForTest(`
+		UPDATE user_settings
+		SET cloud_sync_url = ?, classroom_code = ''
+		WHERE id = 1
+	`, server.URL); err != nil {
+		t.Fatalf("failed to update user settings: %v", err)
+	}
+
+	if err := study.TriggerCloudSync(testRepo); err != nil {
+		t.Fatalf("expected nil error for local profile without classroom code, got %v", err)
+	}
+	if called {
+		t.Fatalf("expected classroom sync to be skipped when active profile has empty classroom_code")
 	}
 }
 

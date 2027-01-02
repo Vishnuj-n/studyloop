@@ -9,7 +9,7 @@ Track as separate feature/doc PRs after Phase 1 (`feat/examiner-only-recall`) an
 ## 1. Pedagogy & Curriculum Depth
 
 1. **MCQ explanations, page links, relaxed option cap & `{DIFFICULTY}` wiring**
-   - **Files:** `internal/study/prompt_service.go:70-82,123-145,642-649`, `internal/study/quiz_sync.go:633-645,788-823,1217-1228`, `frontend/src/pages/Quiz.vue:186-218`, `frontend/src/pages/QuizAnalysis.vue:459-475`
+   - **Files:** `internal/study/prompt_service.go:70-82,123-145,642-649`, `internal/study/quiz_sync.go:633-645,788-823,1217-1228`, `frontend/src/pages/Quiz.vue:186-218`
    - Persist and display `explanation` + `page`/`source_chunk_id` on every MCQ item; relax 4–10 word option cap to ~8–22 words for Application/Analysis; wire `{DIFFICULTY}` to actual mastery/attempt state.
 
 2. **Replace terminal-failure flashcards with Mentor Diagnostic Brief**
@@ -28,7 +28,7 @@ Track as separate feature/doc PRs after Phase 1 (`feat/examiner-only-recall`) an
    - **Examiner FSRS coupling & Milestone support:** Update FSRS / schedule targeted remediation cards from Examiner gaps; add cumulative written Milestone synthesis exams for `examiner_only`.
 
 5. **Fix diagnostic hallucinated percentages & note chunk ordering**
-   - **Files:** `internal/study/diagnostic.go:12-33,121-148`, `frontend/src/pages/QuizAnalysis.vue:101-121,645`, `internal/study/study_notes_service.go:397-404`, `internal/study/prompt_service.go:100-121`
+   - **Files:** `internal/study/diagnostic.go:12-33,121-148`, `frontend/src/features/quiz/QuizRemediationPanel.vue`, `internal/study/study_notes_service.go:397-404`, `internal/study/prompt_service.go:100-121`
    - Compute sub-concept mastery ratios from actual tagged items (or use qualitative misconception tags) and align `>= 70` vs `> 70`. Select top-K note chunks by `ImportanceScore`, then **re-sort ascending by `PageNum`** to preserve textbook causal order; add a collapsed "Self-Test Without Looking" section to default notes.
 
 6. **Memory blind spots (6-month retention promise)**

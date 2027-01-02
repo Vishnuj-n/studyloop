@@ -13,11 +13,7 @@ import (
 )
 
 // LLMProvider is the minimal interface both LLM tiers satisfy.
-type LLMProvider interface {
-	GenerateAnswer(prompt string) (string, error)
-	ModelName() string
-	GetLimits() llmpkg.ModelLimits
-}
+type LLMProvider = llmpkg.LLMProvider
 
 // pacedProvider decorates an LLMProvider to monitor invocation times.
 type pacedProvider struct {

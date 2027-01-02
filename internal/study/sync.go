@@ -170,13 +170,11 @@ func TriggerCloudSync(repo *db.Repository) error {
 	userToken := ResolveCloudAPIToken(settings.CloudAPIToken)
 	anonKey := ResolveAnonKey()
 
-	// Strictly require classroom pairing OR an explicit custom sync URL
-	if strings.TrimSpace(settings.ClassroomCode) == "" && strings.TrimSpace(settings.CloudSyncURL) == "" {
-		return nil // Local profile without explicit classroom pairing or custom cloud sync URL; skip classroom sync
-	}
-
-	if strings.TrimSpace(syncURL) == "" {
-		return nil // Classroom cloud sync not configured for this profile
+	// Strictly require classroom pairing AND a resolved sync URL.
+	// CloudSyncURL is stored globally on user_settings, so checking ClassroomCode
+	// ensures local profiles do not trigger classroom sync.
+	if strings.TrimSpace(settings.ClassroomCode) == "" || strings.TrimSpace(syncURL) == "" {
+		return nil // Active profile is not paired with a classroom or sync URL is not configured
 	}
 
 	utils.Debugf("[SYNC] Running classroom cloud sync to: %s", syncURL)

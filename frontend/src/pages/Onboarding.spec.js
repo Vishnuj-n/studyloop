@@ -9,13 +9,15 @@ vi.mock('vue-router', () => ({
 }))
 
 const eventHandlers = {}
-vi.mock('../../wailsjs/runtime/runtime', () => ({
-  EventsOn: vi.fn((event, cb) => {
-    eventHandlers[event] = cb
-  }),
-  EventsOff: vi.fn((event) => {
-    delete eventHandlers[event]
-  }),
+vi.mock('@wailsio/runtime', () => ({
+  Events: {
+    On: vi.fn((event, cb) => {
+      eventHandlers[event] = cb
+    }),
+    Off: vi.fn((event) => {
+      delete eventHandlers[event]
+    }),
+  },
 }))
 
 vi.mock('../services/appApi', () => ({

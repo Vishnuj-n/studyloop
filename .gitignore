@@ -12,6 +12,9 @@ asset/vec0.dll
 # Wails generated bindings at root only
 /wailsjs/
 wailsjs/
+frontend/bindings/
+.task/
+*.syso
 test_notes/
 build/
 .exe

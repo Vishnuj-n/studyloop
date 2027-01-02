@@ -51,8 +51,8 @@ if not EXTENSION_SECRET_KEY:
 def main():
     os.chdir(PROJECT_ROOT)
 
-    if shutil.which("wails") is None:
-        print("Error: Wails CLI not found in PATH.")
+    if shutil.which("wails3") is None:
+        print("Error: Wails v3 CLI ('wails3') not found in PATH.")
         sys.exit(1)
 
     from concurrent.futures import ThreadPoolExecutor
@@ -86,16 +86,26 @@ def main():
         f"-X ai-tutor/internal/extension.ExtensionAuthKey={EXTENSION_SECRET_KEY}"
     )
 
-    cmd = ["wails", "build", "-nsis", "-ldflags", ldflags, *sys.argv[1:]]
+    extra_task_vars = []
+    for arg in sys.argv[1:]:
+        if arg in ("-debug", "--debug"):
+            extra_task_vars.append("DEV=true")
+        elif arg in ("-clean", "--clean"):
+            bindings_dir = PROJECT_ROOT / "frontend" / "bindings"
+            if bindings_dir.exists():
+                shutil.rmtree(bindings_dir)
+        elif "=" in arg:
+            extra_task_vars.append(arg)
+        else:
+            print(f"Warning: Ignoring unsupported build argument '{arg}' for wails3 task.")
 
-    sanitized_cmd = [
-        "***" if "-ldflags" in arg or "ExtensionAuthKey" in arg else arg
-        for arg in ["wails", "build", "-nsis", *sys.argv[1:]]
-    ]
-    print("\nExecuting:", " ".join(sanitized_cmd), "(with injected build flags)")
+    task_name = "windows:package" if sys.platform == "win32" else "package"
+    cmd = ["wails3", "task", task_name, f"EXTRA_LDFLAGS={ldflags}", *extra_task_vars]
+
+    print("\nExecuting:", " ".join(["wails3", "task", task_name, *extra_task_vars]), "(with injected build flags)")
 
     try:
-        # Build MCP server before wails build -nsis so NSIS packages the fresh binary.
+        # Build MCP server before wails3 task package so NSIS packages the fresh binary into build/bin.
         mcp_bin = PROJECT_ROOT / "build" / "bin" / ("studyloop-mcp.exe" if sys.platform == "win32" else "studyloop-mcp")
         print(f"\nBuilding MCP server CLI -> {mcp_bin.relative_to(PROJECT_ROOT)}...")
         subprocess.run(["go", "build", "-o", str(mcp_bin), "./cmd/studyloop-mcp"], check=True)

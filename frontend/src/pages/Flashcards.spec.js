@@ -327,5 +327,73 @@ describe('Flashcards.vue Integration', () => {
     expect(appApi.recordCardReview).toHaveBeenLastCalledWith('task-again-1', 'c1', 3)
     expect(appApi.completeReviewSession).toHaveBeenCalledWith('task-again-1')
   })
+
+  it('does not advance or unflip card when recordCardReview returns an error', async () => {
+    appApi.getNotebooks.mockResolvedValue([{ id: 'nb-1', title: 'Calculus 101' }])
+    appApi.activateTask.mockResolvedValue({ ok: true })
+    appApi.recordCardReview.mockResolvedValue({ error: 'database locked' })
+    appApi.getReviewSession.mockResolvedValue({
+      session: {
+        task: { id: 'task-err-1', notebook_id: 'nb-1' },
+        cards: [
+          { card_id: 'c1', prompt: 'Card One', answer: 'Answer One', status: 'pending' },
+          { card_id: 'c2', prompt: 'Card Two', answer: 'Answer Two', status: 'pending' },
+        ],
+        next_pending_idx: 0,
+        remaining: 2,
+      },
+    })
+    routeQuery.value = { taskId: 'task-err-1', notebookId: 'nb-1' }
+
+    const wrapper = mount(Flashcards)
+    await flushPromises()
+
+    await wrapper.find('#fc-reveal-btn').trigger('click')
+    expect(wrapper.find('.flashcard').classes()).toContain('flipped')
+
+    await wrapper.find('#fc-rate-good').trigger('click')
+    await flushPromises()
+
+    // Card must stay on screen, flipped, with remaining count unchanged and error shown
+    expect(wrapper.text()).toContain('Card One')
+    expect(wrapper.text()).toContain('2 remaining')
+    expect(wrapper.text()).toContain('database locked')
+    expect(wrapper.find('.flashcard').classes()).toContain('flipped')
+  })
+
+  it('provides accessible labels for suspend buttons and keyboard/click toggle for shortcut guide', async () => {
+    appApi.getNotebooks.mockResolvedValue([{ id: 'nb-1', title: 'Calculus 101' }])
+    appApi.activateTask.mockResolvedValue({ ok: true })
+    appApi.getReviewSession.mockResolvedValue({
+      session: {
+        task: { id: 'task-a11y-1', notebook_id: 'nb-1' },
+        cards: [{ card_id: 'c1', prompt: 'Q1', answer: 'A1', status: 'pending' }],
+        next_pending_idx: 0,
+        remaining: 1,
+      },
+    })
+    routeQuery.value = { taskId: 'task-a11y-1', notebookId: 'nb-1' }
+
+    const wrapper = mount(Flashcards)
+    await flushPromises()
+
+    const suspendBtns = wrapper.findAll('.suspend-btn')
+    expect(suspendBtns.length).toBeGreaterThanOrEqual(2)
+    for (const btn of suspendBtns) {
+      expect(btn.attributes('aria-label')).toBe('Suspend card')
+    }
+
+    const infoBtn = wrapper.find('.info-btn')
+    expect(infoBtn.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.info-tooltip').exists()).toBe(false)
+
+    await infoBtn.trigger('click')
+    expect(infoBtn.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.info-tooltip').exists()).toBe(true)
+
+    await infoBtn.trigger('keydown', { key: 'Escape' })
+    expect(infoBtn.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.info-tooltip').exists()).toBe(false)
+  })
 })
 

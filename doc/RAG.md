@@ -45,7 +45,7 @@ User question
   → return answer with citations
 ```
 
-RRF combines exact keyword matching (for code symbols, numbers, definitions) with dense semantic similarity, with automatic graceful degradation if either branch produces 0 matches.
+RRF combines exact keyword matching (for code symbols, numbers, definitions) with dense semantic similarity, with automatic graceful degradation if either branch produces 0 matches. When ONNX embeddings or `sqlite-vec` are unavailable (including `!cgo` builds where `embedder` is `nil` or `Embed` returns an error), `internal/retrieval/engine.go` falls back to lexical TF-cosine search. If neither vector nor lexical search exceeds `minLexicalScoreThreshold` (`0.05`), it returns the top lexical chunks.
 
 ## 5.1 Vector Storage
 
@@ -107,8 +107,9 @@ Required in `asset/`:
 - `model_int8.onnx` (`nomic-ai/nomic-embed-text-v1.5` INT8 quantized)
 - `tokenizer.json` (`nomic-ai/nomic-embed-text-v1.5` Hugging Face tokenizer)
 
-Missing = explicit setup error, no synthetic fallback. Full metadata, hashes, and upstream URLs are tracked in [`asset/manifest.json`](../asset/manifest.json) and [`asset/README.md`](../asset/README.md).
+Missing runtime assets cause `NewOnnxEmbedder` to return an explicit setup error (no synthetic vectors). However, when the embedder or `sqlite-vec` search is unavailable at query time, `retrieval.Engine` falls back to lexical TF-cosine search (`internal/retrieval/engine.go`). Full metadata, hashes, and upstream URLs are tracked in [`asset/manifest.json`](../asset/manifest.json) and [`asset/README.md`](../asset/README.md).
 
 ## 14. Build Constraints
 
-CGO required (`CGO_ENABLED=1`). SQLite extension support: `go build -tags sqlite_extension .`
+- **No CGO required on Windows / `!cgo` builds**: Standard Windows builds compile without CGO using stub files: `internal/db/extension_nocgo.go` (`setExtensionPath` is a no-op warning) and `internal/embeddings/onnx_nocgo.go` (`OnnxEmbedder` methods return CGO-disabled errors; `retrieval.Engine` falls back to lexical TF-cosine search).
+- **Vector / ONNX builds**: CGO (`CGO_ENABLED=1`) is required only to enable `internal/embeddings/onnx.go` (`//go:build cgo`) and `sqlite-vec` extension loading via `internal/db/extension_cgo.go` (`//go:build cgo`). Build with: `go build -tags sqlite_extension .`

@@ -18,6 +18,7 @@ Generated from + must stay synchronized with `internal/db/schema.go`. Every `CRE
 | Gamification  | `user_gamification`, `pending_loot_boxes`                                               |
 | Utility       | `internal/utils/hash.go` — `CleanTopicTitle`, `MD5Hex`, `FileSHA256`                    |
 | Analytics     | `analytics_events`                                                                      |
+| Observability | `runtime_diagnostics`                                                                   |
 
 ## Queue Tables
 
@@ -31,8 +32,8 @@ Central task table.
 | `notebook_id`  | TEXT NOT NULL                       | Parent notebook. FK → `notebooks(id)`                       |
 | `topic_id`     | TEXT                                | Optional task context. FK → `topics(id)`                    |
 | `task_type`    | TEXT NOT NULL                       | `READING`, `QUIZ`, `REREAD`, `FLASHCARD_REVIEW`, `MILESTONE_EXAM`, `SOCRATIC_REMEDIAL`, `FLASHCARD_GENERATE` |
-| `status`       | TEXT NOT NULL                       | `PENDING`, `ACTIVE`, `COMPLETED`, `SKIPPED`, `FAILED`       |
-| `priority`     | INTEGER DEFAULT 0                   | Task priority: lower = higher priority (ASC). Distinct from notebook priority (higher = more frequent). |
+| `status`       | TEXT NOT NULL                       | `PENDING`, `ACTIVE`, `RESERVED`, `COMPLETED`, `SKIPPED`, `FAILED` |
+| `priority`     | INTEGER DEFAULT 0                   | Task priority: higher = higher priority (DESC), matching notebook priority. |
 | `created_at`   | TIMESTAMP DEFAULT CURRENT_TIMESTAMP | Creation time                                               |
 | `activated_at` | TIMESTAMP                           | When task became active                                     |
 | `completed_at` | TIMESTAMP                           | When task finished                                          |
@@ -84,7 +85,7 @@ Top-level container for uploaded study material.
 | `file_type` | TEXT DEFAULT 'pdf' | File type |
 | `file_hash` | TEXT DEFAULT '' | SHA256/MD5 hash of source file for deduplication & verification |
 | `topic_id` | TEXT | Primary topic reference. FK → `topics(id)` |
-| `priority` | INTEGER DEFAULT 5 | Notebook priority (1-10): higher = more frequent in queue (DESC). Distinct from task priority (lower = higher). |
+| `priority` | INTEGER DEFAULT 5 | Notebook priority (1-10): higher = more frequent in queue (DESC). |
 | `status` | TEXT DEFAULT 'uploaded' | Notebook status |
 | `indexing_status` | TEXT DEFAULT 'PENDING' | Ingestion state |
 | `page_count` | INTEGER | Page count if known |
@@ -301,11 +302,10 @@ CREATE UNIQUE INDEX idx_fsrs_cards_topic_prompt ON fsrs_cards(topic_id, prompt);
 CREATE INDEX idx_fsrs_cards_suspended_due_at ON fsrs_cards(suspended, due_at);
 ```
 
-**Initial State (Simplified Calibration):**
-- New flashcards start in clean Review state (`StateCode: 2`, `Reps: 0`)
-- Initial `due_at` set to a 1-day (24 hours) offset across all generated cards
-- FSRS algorithm calculates and expands subsequent review intervals based on user ratings in active flashcard review sessions
-- Bypasses FSRS intraday learning phase for predictable initial intervals
+**Initial State:**
+- Generated flashcards (`GenerateFSRSCardsForTopic`) start in New state (`StateCode: 0`, `Stability: 0.0`, `Difficulty: 0.0`) with an initial `due_at` offset of 1 day (24 hours) so FSRS calibrates difficulty on first review.
+- Anki imports (`internal/app/app_anki.go`) preserve imported state/history when available (promoting `StateCode: 0` to `2` when `Reps > 0`); otherwise they initialize in Review state (`StateCode: 2`, `Stability: 2.0`, `Difficulty: 5.0`, `Reps: 0`, `Lapses: 0`) with staggered `due_at` offsets.
+- FSRS calculates subsequent review intervals based on user ratings in active flashcard review sessions.
 
 ### `fsrs_review_log`
 
@@ -416,6 +416,12 @@ Singleton table for global preferences.
 | `synced` | BOOLEAN DEFAULT 0 | Cloud telemetry sync status flag |
 | `created_at` | TIMESTAMP DEFAULT CURRENT_TIMESTAMP | Record creation time |
 
+**Indexes**
+
+```sql
+CREATE INDEX idx_analytics_events_synced ON analytics_events(synced);
+```
+
 ### `llm_settings`
 
 LLM provider config per performance tier.
@@ -433,12 +439,14 @@ LLM provider config per performance tier.
 | `has_api_key` | BOOLEAN DEFAULT 0 | Whether API key configured |
 | `updated_at` | TIMESTAMP DEFAULT CURRENT_TIMESTAMP | Last update time |
 
-**Bootstrap:** Two rows inserted on initial schema creation:
+**Bootstrap:** Two rows inserted on initial schema creation (with `max_input_tokens=4000, max_output_tokens=2500`; legacy rows with `max_output_tokens=1000` are migrated to `2500` in `internal/db/migrations.go`):
 
 ```
-('fast',  'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 60000, 'keyring', 0)
-('heavy', 'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 90000, 'keyring', 0)
+('fast',  'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 60000, 4000, 2500, 'keyring', 0)
+('heavy', 'groq', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', 90000, 4000, 2500, 'keyring', 0)
 ```
+
+> **Note:** In `internal/db/settings_repo.go`, `defaultLLMTier()` and `normalizeLLMTierSettings()` currently still default missing/zero `MaxOutputTokens` to `1000` (diverging from the SQLite schema/migration default of `2500`).
 
 ### `custom_task_prompts`
 
@@ -447,7 +455,7 @@ Custom user-defined and system prompt templates across study workflows.
 | Field | Type | Description |
 |---|---|---|
 | `id` | TEXT PRIMARY KEY | Unique prompt variant identifier |
-| `category` | TEXT NOT NULL | Prompt workflow category (e.g. `quiz_generator`, `flashcard_generator`, `study_notes`, `socratic_tutor`, `simplifier`, `reader_ai`) |
+| `category` | TEXT NOT NULL | Prompt workflow category (`notes`, `quiz`, `flashcard`, `tutor_duck`, `simplify`, `reader_qa`) |
 | `name` | TEXT NOT NULL | Human-readable variant name |
 | `template` | TEXT NOT NULL | Raw prompt template containing placeholder variables |
 | `is_active` | BOOLEAN NOT NULL DEFAULT 0 | Whether variant is active globally for its category |
@@ -586,6 +594,30 @@ CREATE INDEX idx_pending_loot_boxes_opened ON pending_loot_boxes(opened, created
 - `topic_progress` stores per-topic learning metadata (mastery, last read, review toggle).
 - `study_profiles` own `notebooks` (via `profile_id`) + selected as active profile in `user_settings`.
 - `llm_settings` referenced by application code at runtime to configure model providers per tier.
+
+### `runtime_diagnostics`
+
+Persisted runtime observability records (deduplicated recurring errors, warnings, failed Wails3 RPC calls, and critical flow/DB-write audit events). Capped to 500 issue rows and 300 flow audit rows.
+
+| Field | Type | Description |
+|---|---|---|
+| `fingerprint` | TEXT PRIMARY KEY | Normalized SHA-256 prefix for deduplicating recurring issues |
+| `kind` | TEXT NOT NULL DEFAULT 'error' | `error`, `warning`, `rpc_error`, or `flow_audit` |
+| `level` | TEXT NOT NULL DEFAULT 'ERROR' | `INFO`, `WARN`, or `ERROR` |
+| `source` | TEXT NOT NULL DEFAULT 'backend' | `backend`, `frontend`, `rpc`, `queue`, `rag`, or `db_audit` |
+| `component` | TEXT NOT NULL DEFAULT '' | Subsystem, method, or flow identifier |
+| `message` | TEXT NOT NULL | Error or audit summary message |
+| `sample_details` | TEXT NOT NULL DEFAULT '' | Latest stack trace or contextual payload (truncated to 4 KB) |
+| `count` | INTEGER NOT NULL DEFAULT 1 | Number of occurrences matching this fingerprint |
+| `first_seen_at` | INTEGER NOT NULL | Unix timestamp (ms) of first occurrence |
+| `last_seen_at` | INTEGER NOT NULL | Unix timestamp (ms) of most recent occurrence |
+| `resolved` | INTEGER NOT NULL DEFAULT 0 | `0` = active, `1` = resolved (auto-resets to `0` if it recurs) |
+
+**Indexes**
+
+```sql
+CREATE INDEX idx_runtime_diagnostics_kind_last_seen ON runtime_diagnostics(kind, resolved, last_seen_at DESC);
+```
 
 ## Legacy Terms Removed From Current Schema
 

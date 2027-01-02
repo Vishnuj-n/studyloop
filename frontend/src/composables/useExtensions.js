@@ -1,4 +1,5 @@
 import { ref, computed } from 'vue'
+import { Events } from '@wailsio/runtime'
 import { useClerkAuth } from '../services/clerkAuth'
 import { listExtensions, getExtensionConfig, saveExtensionConfig, setupExtension, cancelExtensionSetup, getUserSettings, updateUserSettings } from '../services/appApi'
 
@@ -94,8 +95,9 @@ export const setupModalState = ref({
 let setupEventsInitialized = false
 function initSetupEventListener() {
   if (setupEventsInitialized) return
-  if (typeof window !== 'undefined' && window.runtime && typeof window.runtime.EventsOn === 'function') {
-    window.runtime.EventsOn('extension:setup:progress', (data) => {
+  if (typeof window !== 'undefined' && typeof Events?.On === 'function') {
+    Events.On('extension:setup:progress', (ev) => {
+      const data = ev?.data ?? ev
       if (!data || !activeSetup.value.extensionId || data.id !== activeSetup.value.extensionId) return
       if (Array.isArray(data.logs) && data.logs.length > 0) {
         activeSetup.value.logs = data.logs

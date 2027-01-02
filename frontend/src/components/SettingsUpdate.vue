@@ -136,7 +136,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { checkForUpdates, getReleaseNotes, openRepoURL, openURLInBrowser, downloadAndApplyUpdate } from '../services/appApi'
-import { EventsOn, EventsOff } from '../../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 import ReleaseNotesModal from './ReleaseNotesModal.vue'
 
 const checking = ref(false)
@@ -250,23 +250,22 @@ onMounted(() => {
     })
     .catch(() => {})
 
-  if (EventsOn) {
-    unlistenProgress = EventsOn('update:progress', (data) => {
-      if (data && typeof data.percentage === 'number') {
-        updateProgress.value = Math.min(100, Math.max(0, data.percentage))
-        if (data.total > 0) {
-          const mbDownloaded = (data.downloaded / (1024 * 1024)).toFixed(1)
-          const mbTotal = (data.total / (1024 * 1024)).toFixed(1)
-          updateStatusText.value = `Downloading update: ${mbDownloaded} MB / ${mbTotal} MB`
-        }
+  unlistenProgress = Events.On('update:progress', (ev) => {
+    const data = ev?.data ?? ev
+    if (data && typeof data.percentage === 'number') {
+      updateProgress.value = Math.min(100, Math.max(0, data.percentage))
+      if (data.total > 0) {
+        const mbDownloaded = (data.downloaded / (1024 * 1024)).toFixed(1)
+        const mbTotal = (data.total / (1024 * 1024)).toFixed(1)
+        updateStatusText.value = `Downloading update: ${mbDownloaded} MB / ${mbTotal} MB`
       }
-    })
-  }
+    }
+  })
 })
 
 onUnmounted(() => {
-  if (unlistenProgress && EventsOff) {
-    EventsOff('update:progress')
+  if (unlistenProgress) {
+    Events.Off('update:progress')
   }
 })
 </script>

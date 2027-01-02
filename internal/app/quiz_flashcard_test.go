@@ -902,10 +902,10 @@ func TestFSRSCalibrationEasyAndDoubleGood(t *testing.T) {
 	if err := json.Unmarshal([]byte(stateJSON.String), &cardState); err != nil {
 		t.Fatalf("failed to unmarshal state: %v", err)
 	}
-	// Check clean Review state (StateCode: 2, Reps: 0) and ~1 day due_at
+	// Check clean New state (StateCode: 0, Reps: 0) and ~1 day due_at
 	now := time.Now().Unix()
-	if cardState.StateCode != 2 || cardState.Reps != 0 {
-		t.Fatalf("expected Ace card state to be clean Review state, got reps=%d StateCode=%d", cardState.Reps, cardState.StateCode)
+	if cardState.StateCode != 0 || cardState.Reps != 0 {
+		t.Fatalf("expected Ace card state to be clean New state, got reps=%d StateCode=%d", cardState.Reps, cardState.StateCode)
 	}
 	diffDays := float64(dueAt-now) / (24 * 60 * 60)
 	if diffDays < 0.9 || diffDays > 1.1 {
@@ -938,9 +938,9 @@ func TestFSRSCalibrationEasyAndDoubleGood(t *testing.T) {
 	if err := json.Unmarshal([]byte(stateJSON2.String), &cardState2); err != nil {
 		t.Fatalf("failed to unmarshal state: %v", err)
 	}
-	// Check clean Review state (StateCode: 2, Reps: 0) and ~1 day due_at
-	if cardState2.StateCode != 2 || cardState2.Reps != 0 {
-		t.Fatalf("expected Pass card state to be clean Review state, got reps=%d StateCode=%d", cardState2.Reps, cardState2.StateCode)
+	// Check clean New state (StateCode: 0, Reps: 0) and ~1 day due_at
+	if cardState2.StateCode != 0 || cardState2.Reps != 0 {
+		t.Fatalf("expected Pass card state to be clean New state, got reps=%d StateCode=%d", cardState2.Reps, cardState2.StateCode)
 	}
 	diffDays2 := float64(dueAt2-now) / (24 * 60 * 60)
 	if diffDays2 < 0.9 || diffDays2 > 1.1 {

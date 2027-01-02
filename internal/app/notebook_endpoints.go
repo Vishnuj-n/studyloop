@@ -15,12 +15,12 @@ import (
 
 	"ai-tutor/internal/db"
 	"ai-tutor/internal/extension"
+	"ai-tutor/internal/filepicker"
 	"ai-tutor/internal/models"
 	"ai-tutor/internal/notebook"
 	"ai-tutor/internal/utils"
 
 	"github.com/google/uuid"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const ingestionEventName = "ingestion-progress"
@@ -77,6 +77,48 @@ func (a *App) UploadNotebook(fileData []byte, fileName string) map[string]interf
 	return a.finalizeNotebookUpload(uploadResult)
 }
 
+// UploadNotebookFromPicker opens a native OS file picker for PDF, Markdown, or Text files
+// and streams the selected file directly from disk with no WebView memory overhead or size cap.
+func (a *App) UploadNotebookFromPicker() map[string]interface{} {
+	repo := a.getRepo()
+	if repo == nil {
+		return map[string]interface{}{"error": errDatabaseNotInitialized}
+	}
+	if a.notebookService == nil {
+		return map[string]interface{}{
+			"error": "notebook service not initialized",
+		}
+	}
+
+	selectedPath, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
+		Title: "Select Study Material",
+		Filters: []filepicker.Filter{
+			{DisplayName: "Study Materials (*.pdf, *.md, *.txt)", Pattern: "*.pdf;*.md;*.markdown;*.txt"},
+			{DisplayName: "PDF Files (*.pdf)", Pattern: "*.pdf"},
+			{DisplayName: "Markdown Files (*.md)", Pattern: "*.md;*.markdown"},
+			{DisplayName: "Text Files (*.txt)", Pattern: "*.txt"},
+		},
+	})
+	if err != nil {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
+			return map[string]interface{}{"error": err.Error()}
+		}
+		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
+	}
+	if cancelled {
+		return map[string]interface{}{"canceled": true}
+	}
+
+	uploadResult, err := a.notebookService.SaveUploadedFileFromPath(selectedPath)
+	if err != nil {
+		return map[string]interface{}{
+			"error": err.Error(),
+		}
+	}
+
+	return a.finalizeNotebookUpload(uploadResult)
+}
+
 // UploadStructuredPDF opens a native OS file picker and initiates background deep structured PDF extraction.
 // This is zero-copy and instant on desktop without browser DOM file array serialization.
 func (a *App) UploadStructuredPDF() map[string]interface{} {
@@ -99,21 +141,19 @@ func (a *App) UploadStructuredPDF() map[string]interface{} {
 		}
 	}
 
-	selectedPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
+	selectedPath, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
 		Title: "Select PDF for Deep Structured Analysis",
-		Filters: []wailsruntime.FileFilter{
-			{
-				DisplayName: "PDF Files (*.pdf)",
-				Pattern:     "*.pdf",
-			},
+		Filters: []filepicker.Filter{
+			{DisplayName: "PDF Files (*.pdf)", Pattern: "*.pdf"},
 		},
 	})
 	if err != nil {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
+			return map[string]interface{}{"error": err.Error()}
+		}
 		return map[string]interface{}{"error": fmt.Sprintf("failed to open file dialog: %v", err)}
 	}
-
-	selectedPath = strings.TrimSpace(selectedPath)
-	if selectedPath == "" {
+	if cancelled {
 		// User canceled the file dialog
 		return map[string]interface{}{"canceled": true}
 	}
@@ -1127,10 +1167,10 @@ func (a *App) GetNotebookTopicTree() ([]models.NotebookTopicTreeNode, error) {
 }
 
 func emitIngestionProgress(a *App, payload ingestionProgressPayload) {
-	if a == nil || a.ctx == nil {
+	if a == nil {
 		return
 	}
-	wailsruntime.EventsEmit(a.ctx, ingestionEventName, payload)
+	a.emitEvent(ingestionEventName, payload)
 }
 
 // UpdateNotebookTitle updates notebook metadata for user edits before re-ingestion.
@@ -1265,9 +1305,6 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 	deadlineDate := time.Date(deadlineTime.Year(), deadlineTime.Month(), deadlineTime.Day(), 0, 0, 0, 0, time.UTC)
 
 	daysRemaining := int(deadlineDate.Sub(today).Hours() / 24)
-	if daysRemaining < 0 {
-		daysRemaining = 0
-	}
 
 	var dailyPace int
 	if daysRemaining > 0 {
@@ -1299,7 +1336,7 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 		remainingSessions = int(math.Ceil(float64(remainingWords) / float64(targetWords)))
 	}
 
-	// 1. Count Remaining Windows before Deadline
+	// Planning helper: scheduled study windows remaining before deadline
 	slotsPerDay := 1
 	var parsedSlots []struct {
 		Name  string `json:"name"`
@@ -1311,77 +1348,75 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 			slotsPerDay = len(parsedSlots)
 		}
 	}
-	remainingWindows := daysRemaining * slotsPerDay
-
-	// 2. Compute Integer Deficit
+	windowDays := daysRemaining
+	if windowDays < 0 {
+		windowDays = 0
+	}
+	remainingWindows := windowDays * slotsPerDay
 	uncoveredSessions := remainingSessions - remainingWindows
 	if uncoveredSessions < 0 {
 		uncoveredSessions = 0
 	}
 
-	// 3. Weekly Historical Pace & Projected Finish
+	// Pure 7-day rolling average pace & projected finish
 	wordsPast7Days, sessionsPast7Days, _ := repo.GetProfileCompletedReadingStatsPastNDays(profileID, 7)
+
+	requiredDailySessions := 0.0
+	if daysRemaining > 0 && remainingSessions > 0 {
+		requiredDailySessions = float64(remainingSessions) / float64(daysRemaining)
+	} else if daysRemaining == 0 && remainingSessions > 0 {
+		requiredDailySessions = float64(remainingSessions)
+	}
+	currentDailySessions := float64(sessionsPast7Days) / 7.0
 
 	var feasibilityStatus string
 	projectedFinishStr := ""
 	weeksToFinish := 0.0
+	daysGap := 0
 
-	if daysRemaining <= 0 && remainingSessions > 0 {
+	if sessionsPast7Days > 0 && remainingSessions > 0 {
+		weeksToFinish = float64(remainingSessions) / float64(sessionsPast7Days)
+		daysToFinish := int(math.Ceil(weeksToFinish * 7.0))
+		projectedFinishDate := today.AddDate(0, 0, daysToFinish)
+		projectedFinishStr = projectedFinishDate.Format(dateFormatYYYYMMDD)
+		daysGap = int(deadlineDate.Sub(projectedFinishDate).Hours() / 24)
+	}
+
+	switch {
+	case daysRemaining < 0 && remainingSessions > 0:
 		feasibilityStatus = "DEADLINE_PASSED"
-	} else if remainingSessions > remainingWindows {
-		// Capacity deficit takes precedence over historical velocity
-		feasibilityStatus = "UNCOVERED_WORKLOAD"
-	} else if sessionsPast7Days < 2 {
+	case remainingSessions == 0:
+		feasibilityStatus = "ON_TRACK"
+	case daysRemaining == 0:
+		feasibilityStatus = "AT_RISK"
+	case sessionsPast7Days < 2:
 		feasibilityStatus = "NO_DATA"
-	} else {
-		if sessionsPast7Days > 0 {
-			weeksToFinish = float64(remainingSessions) / float64(sessionsPast7Days)
-			daysToFinish := int(math.Ceil(weeksToFinish * 7.0))
-			projectedFinishDate := today.AddDate(0, 0, daysToFinish)
-			projectedFinishStr = projectedFinishDate.Format(dateFormatYYYYMMDD)
-		}
-
-		requiredWeeklyPace := 0.0
-		if daysRemaining > 0 {
-			requiredWeeklyPace = float64(remainingSessions) / (float64(daysRemaining) / 7.0)
-		}
-
-		// If the user's scheduled routine windows fully cover the remaining sessions,
-		// they are structurally ON_TRACK regardless of past 7 days lull.
-		if remainingSessions <= remainingWindows {
-			feasibilityStatus = "ON_TRACK"
-		} else if float64(sessionsPast7Days) < requiredWeeklyPace {
-			feasibilityStatus = "AT_RISK"
-		} else {
-			feasibilityStatus = "ON_TRACK"
-		}
+	case currentDailySessions >= requiredDailySessions:
+		feasibilityStatus = "ON_TRACK"
+	default:
+		feasibilityStatus = "AT_RISK"
 	}
 
 	// Friendly human pace label
 	paceLabel := ""
 	switch feasibilityStatus {
 	case "DEADLINE_PASSED":
-		paceLabel = "Exam target date passed"
+		paceLabel = "Target deadline has passed"
 	case "NO_DATA":
 		paceLabel = "Estimating pace"
-	case "UNCOVERED_WORKLOAD":
-		if uncoveredSessions == 1 {
-			paceLabel = "1 session uncovered by routine"
-		} else {
-			paceLabel = fmt.Sprintf("%d sessions uncovered by routine", uncoveredSessions)
-		}
 	case "AT_RISK":
-		paceLabel = "Pace at risk — below target pace"
+		if daysRemaining == 0 {
+			paceLabel = "Due today — finish remaining sessions"
+		} else {
+			paceLabel = "Behind pace — below 7-day target"
+		}
 	case "ON_TRACK":
-		paceLabel = "On track for deadline"
+		if remainingSessions == 0 {
+			paceLabel = "All reading completed"
+		} else {
+			paceLabel = "On track for deadline"
+		}
 	}
-
-	// Compatibility fields
-	requiredDailySessions := 0.0
-	if daysRemaining > 0 && remainingSessions > 0 {
-		requiredDailySessions = float64(remainingSessions) / float64(daysRemaining)
-	}
-	currentDailySessions := float64(sessionsPast7Days) / 7.0
 
 	return map[string]interface{}{
 		"has_deadline":            true,
@@ -1391,6 +1426,7 @@ func (a *App) GetProfileDailyPace(profileID string) map[string]interface{} {
 		"remaining_sessions":      remainingSessions,
 		"target_session_words":    targetWords,
 		"days_remaining":          daysRemaining,
+		"days_gap":                daysGap,
 		"slots_per_day":           slotsPerDay,
 		"remaining_windows":       remainingWindows,
 		"uncovered_sessions":      uncoveredSessions,

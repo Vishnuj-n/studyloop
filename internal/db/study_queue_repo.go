@@ -870,9 +870,9 @@ func (r *Repository) ensurePendingReadingTaskForNotebookInternal(notebookID stri
 			}
 
 			if endPage > baseEndPage {
-				utils.Warnf("[SEMANTIC_EXTENSION] absorbed=%d topicID=%q range=%d-%d words=%d maxCeiling=%d reason=%s", endPage-baseEndPage, topicID, startPage, endPage, currentWords, maxTotalWords, stopReason)
+				utils.Infof("[SEMANTIC_EXTENSION] absorbed=%d topicID=%q range=%d-%d words=%d maxCeiling=%d reason=%s", endPage-baseEndPage, topicID, startPage, endPage, currentWords, maxTotalWords, stopReason)
 			} else {
-				utils.Warnf("[SEMANTIC_EXTENSION] absorbed=0 topicID=%q endPage=%d words=%d maxCeiling=%d reason=%s", topicID, baseEndPage, currentWords, maxTotalWords, stopReason)
+				utils.Infof("[SEMANTIC_EXTENSION] absorbed=0 topicID=%q endPage=%d words=%d maxCeiling=%d reason=%s", topicID, baseEndPage, currentWords, maxTotalWords, stopReason)
 			}
 		}
 

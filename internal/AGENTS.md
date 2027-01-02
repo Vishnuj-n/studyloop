@@ -13,7 +13,7 @@ Go backend implementation. All business logic lives here. SQLite is the single s
 | `db/` | SQLite repositories | `store.go`, `schema.go`, `*_repo.go` |
 | `models/` | Go structs | `models.go` — pure data, NO methods |
 | `llm/` | LLM provider adapter | `provider.go` — OpenAI-compatible API |
-| `rag/` | Retrieval pipeline (context only) | `indexer.go`, `retrieval.go` |
+| `retrieval/` | Retrieval pipeline (context only) | `indexer.go`, `engine.go`, `queue.go` |
 | `notebook/` | Upload + ingestion | `upload.go` — PDF processing |
 | `study/` | Task execution logic only | Session management |
 
@@ -44,12 +44,12 @@ Go backend implementation. All business logic lives here. SQLite is the single s
 
 ```go
 // Good: Repository function
-func (r *QueueRepo) GetNextPending(notebookID string) (*models.StudyTask, error) {
+func (r *QueueRepo) GetNextPending(notebookID string) (*models.StudyQueueTask, error) {
     row := r.db.QueryRow(`
         SELECT id, task_type, status, payload_json
         FROM study_queue
         WHERE notebook_id = ? AND status = 'PENDING'
-        ORDER BY priority ASC, created_at ASC
+        ORDER BY priority DESC, created_at ASC
         LIMIT 1
     `, notebookID)
     // ... scan and return

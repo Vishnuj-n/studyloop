@@ -547,7 +547,7 @@ func TestMultiProfileFlashcardInheritance(t *testing.T) {
 	}
 
 	// 10. Verify Deck Overview with inheritance
-	overview, err := repo.GetAllFlashcardsDeckOverview("prof-nov")
+	overview, err := repo.GetAllFlashcardsDeckOverview("prof-nov", now)
 	if err != nil {
 		t.Fatalf("GetAllFlashcardsDeckOverview failed: %v", err)
 	}

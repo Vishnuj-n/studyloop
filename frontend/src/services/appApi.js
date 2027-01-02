@@ -1,10 +1,84 @@
-// Centralized Wails bridge helpers make page-level code easier to debug.
-function appBridge() {
-  const bridge = window?.go?.app?.App || window?.go?.main?.App
-  if (!bridge) {
-    throw new Error('Wails backend bridge unavailable')
+import * as App from '../../bindings/ai-tutor/internal/app/app.js'
+
+const DIAGNOSTIC_EXCLUDED_METHODS = new Set([
+  'LogClientError',
+  'LogFrontendEvent',
+  'RecordClientDiagnostic',
+  'GetDiagnosticsSummary',
+  'ListDiagnostics',
+  'TailLogFile',
+  'BuildDiagnosticBundle',
+  'ClearDiagnostics',
+  'ResolveDiagnostic',
+])
+
+const rpcReportTimestamps = new Map()
+const RPC_REPORT_COOLDOWN_MS = 10000
+
+function reportRpcFailure(method, message, details = '') {
+  try {
+    if (!App || typeof App.RecordClientDiagnostic !== 'function') return
+    const key = `${method}|${String(message).slice(0, 120)}`
+    const now = Date.now()
+    const prev = rpcReportTimestamps.get(key) || 0
+    if (now - prev < RPC_REPORT_COOLDOWN_MS) return
+    rpcReportTimestamps.set(key, now)
+    if (rpcReportTimestamps.size > 200) {
+      rpcReportTimestamps.clear()
+    }
+    const res = App.RecordClientDiagnostic('rpc_error', 'ERROR', `rpc:${method}`, String(message), details)
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {})
+    }
+  } catch {
+    // Ignore when bridge unavailable or in unit tests
+  }
+}
+
+function createInstrumentedBridge(source) {
+  const bridge = {}
+  if (!source) return bridge
+  for (const prop of Object.keys(source)) {
+    const val = source[prop]
+    if (typeof val !== 'function' || DIAGNOSTIC_EXCLUDED_METHODS.has(prop)) {
+      bridge[prop] = val
+      continue
+    }
+    bridge[prop] = function (...args) {
+      try {
+        const result = val.apply(source, args)
+        if (result && typeof result.then === 'function') {
+          return result.then(
+            (resolved) => {
+              if (resolved && typeof resolved === 'object' && typeof resolved.error === 'string' && resolved.error.trim() !== '') {
+                reportRpcFailure(prop, resolved.error)
+              }
+              return resolved
+            },
+            (err) => {
+              reportRpcFailure(prop, err?.message || String(err), err?.stack || '')
+              throw err
+            }
+          )
+        }
+        return result
+      } catch (err) {
+        reportRpcFailure(prop, err?.message || String(err), err?.stack || '')
+        throw err
+      }
+    }
   }
   return bridge
+}
+
+const instrumentedBridge = createInstrumentedBridge(App)
+
+// Centralized Wails bridge helpers make page-level code easier to debug.
+function appBridge() {
+  if (!App) {
+    throw new Error('Wails backend bridge unavailable')
+  }
+  return instrumentedBridge
 }
 
 export function getReaderTopicBundle(topicID, notebookID = '') {
@@ -160,10 +234,6 @@ export function createInstantExamQuestion(notebookID, startPage, endPage, prompt
   return appBridge().CreateInstantExamQuestion(notebookID, startPage, endPage, prompt)
 }
 
-export function scoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe = '') {
-  return appBridge().ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe)
-}
-
 export function completeExaminerTask(taskID, questionID) {
   return appBridge().CompleteExaminerTask(taskID, questionID)
 }
@@ -234,6 +304,10 @@ export async function upgradeNotebookToStructuredPDF(notebookID) {
 
 export function uploadNotebook(fileBytes, fileName) {
   return appBridge().UploadNotebook(fileBytes, fileName)
+}
+
+export function uploadNotebookFromPicker() {
+  return appBridge().UploadNotebookFromPicker()
 }
 
 export function draftNotebookSyllabus(notebookID, regenerate = false) {
@@ -340,7 +414,7 @@ export function updateProfileWithInheritance(id, name, deadlineStr, inheritedIDs
     args: { id, name, deadlineStr, inheritedIDs: inheritedIDs || [] },
   })
   if (typeof bridge.UpdateProfileWithInheritance !== 'function') {
-    console.error('[appApi] bridge.UpdateProfileWithInheritance is NOT A FUNCTION on window.go.app.App!')
+    console.error('[appApi] bridge.UpdateProfileWithInheritance is NOT A FUNCTION on App bindings!')
     throw new Error('UpdateProfileWithInheritance backend method not found on bridge')
   }
   return bridge.UpdateProfileWithInheritance(id, name, deadlineStr, inheritedIDs || [])
@@ -760,4 +834,52 @@ export function deletePromptVariant(variantID) {
 
 export function setPromptNotebookAssignment(notebookID, category, variantID) {
   return appBridge().SetPromptNotebookAssignment(notebookID, category, variantID)
+}
+
+export function sendNativeNotification(title, body = '') {
+  return appBridge().SendNativeNotification(title, body)
+}
+
+function callObsMethod(methodName, ...args) {
+  const fn = App?.[methodName]
+  if (typeof fn !== 'function') {
+    return Promise.resolve({
+      error: `Backend method ${methodName} is unavailable. Restart wails3 dev to load regenerated bindings.`,
+    })
+  }
+  return fn(...args)
+}
+
+export function getDiagnosticsSummary() {
+  return callObsMethod('GetDiagnosticsSummary')
+}
+
+export function listDiagnostics(kind = 'issues', includeResolved = false, limit = 200) {
+  return callObsMethod('ListDiagnostics', kind, includeResolved, limit)
+}
+
+export function resolveDiagnostic(fingerprint, resolved = true) {
+  return callObsMethod('ResolveDiagnostic', fingerprint, resolved)
+}
+
+export function clearDiagnostics(mode = 'all') {
+  return callObsMethod('ClearDiagnostics', mode)
+}
+
+export function recordClientDiagnostic(kind, level, component, message, details = '') {
+  const fn = App?.RecordClientDiagnostic
+  if (typeof fn !== 'function') return Promise.resolve()
+  return fn(kind, level, component, message, details)
+}
+
+export function tailLogFile(fileName = 'app.log', maxLines = 200, levelFilter = 'ALL', search = '') {
+  return callObsMethod('TailLogFile', fileName, maxLines, levelFilter, search)
+}
+
+export function runFlowHealthChecks() {
+  return callObsMethod('RunFlowHealthChecks')
+}
+
+export function buildDiagnosticBundle() {
+  return callObsMethod('BuildDiagnosticBundle')
 }

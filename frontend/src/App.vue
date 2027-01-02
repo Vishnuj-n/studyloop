@@ -1,7 +1,7 @@
 <script setup>
 import Sidebar from './components/Sidebar.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 import ProfileCommandPalette from './components/ProfileCommandPalette.vue'
 import { useShortcuts } from './composables/useShortcuts'
@@ -26,17 +26,29 @@ import {
   getReleaseNotes,
   openRepoURL,
   downloadAndApplyUpdate,
+  sendNativeNotification,
 } from './services/appApi'
 import { useToast } from './composables/useToast'
 import { playStudyChime } from './services/calendarService'
 import { initClerk } from './services/clerkAuth'
-import { EventsOn, EventsOff } from '../wailsjs/runtime/runtime'
+import { Events } from '@wailsio/runtime'
 
 const { showNotice, showError } = useToast()
 const { setupModalState, closeSetupModal } = useExtensions()
 
 const route = useRoute()
 const router = useRouter()
+const contentShellRef = ref(null)
+
+watch(
+  () => route.path,
+  async () => {
+    await nextTick()
+    if (contentShellRef.value) {
+      contentShellRef.value.scrollTop = 0
+    }
+  }
+)
 
 // ── Profile Command Palette (Ctrl+Shift+P) ────────────────────────────────
 const showProfilePalette = ref(false)
@@ -79,15 +91,20 @@ let schedulerTimeout = null
 function handleGlobalIngestionProgress(payload) {
   if (!payload || typeof payload !== 'object') return
   if (payload.status === 'draft_ready') {
-    showNotice(
-      'Deep Structured extraction complete! Click the book card or dashboard banner to review your chapter syllabus.',
-      'Extraction Complete'
-    )
+    const title = 'Extraction Complete'
+    const message =
+      'Deep Structured extraction complete! Click the book card or dashboard banner to review your chapter syllabus.'
+    showNotice(message, title)
+    sendNativeNotification(title, message).catch((err) => {
+      console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+    })
   } else if (payload.status === 'failed') {
-    showError(
-      `Extraction failed: ${payload.message || 'Error parsing PDF'}`,
-      'Extraction Error'
-    )
+    const title = 'Extraction Error'
+    const message = `Extraction failed: ${payload.message || 'Error parsing PDF'}`
+    showError(message, title)
+    sendNativeNotification(title, message).catch((err) => {
+      console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+    })
   }
 }
 
@@ -164,13 +181,18 @@ async function fireEvent(type, slotName = 'Study Window') {
   playStudyChime()
 
   if (type === 'start') {
+    const title = `${slotName} Started!`
+    const desc = 'Your scheduled study window has started. Time to work on your queue!'
     banner.value = {
       show: true,
       type: 'start',
-      title: `${slotName} Started!`,
-      desc: 'Your scheduled study window has started. Time to work on your queue!',
+      title,
+      desc,
       unfinishedCount: 0,
     }
+    sendNativeNotification(title, desc).catch((err) => {
+      console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+    })
   } else if (type === 'end') {
     let unfinishedCount = 0
     let readingCount = 0
@@ -203,23 +225,34 @@ async function fireEvent(type, slotName = 'Study Window') {
         desc,
         unfinishedCount,
       }
+      sendNativeNotification(`${slotName} is Up!`, desc).catch((err) => {
+        console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+      })
     } else if (fetchSuccess && unfinishedCount === 0) {
+      const desc = 'Great job! You finished all your study tasks for this session.'
       banner.value = {
         show: true,
         type: 'end',
         title: `${slotName} is Up!`,
-        desc: 'Great job! You finished all your study tasks for this session.',
+        desc,
         unfinishedCount: 0,
       }
+      sendNativeNotification(`${slotName} is Up!`, desc).catch((err) => {
+        console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+      })
     } else {
       // If unable to verify tasks, notify window has ended without false "all completed" congratulations
+      const desc = 'Your scheduled study window has ended.'
       banner.value = {
         show: true,
         type: 'end',
         title: `${slotName} is Up!`,
-        desc: 'Your scheduled study window has ended.',
+        desc,
         unfinishedCount: 0,
       }
+      sendNativeNotification(`${slotName} is Up!`, desc).catch((err) => {
+        console.warn('[NOTIFICATIONS] Failed to send native notification:', err)
+      })
     }
   }
 }
@@ -435,6 +468,12 @@ function handleVisibilityChange() {
   }
 }
 
+function handleUpdateModalKeydown(event) {
+  if (event.key === 'Escape' && showUpdateModal.value && !updatingModal.value) {
+    showUpdateModal.value = false
+  }
+}
+
 onMounted(() => {
   initClerk()
   syncScheduler()
@@ -443,23 +482,23 @@ onMounted(() => {
   checkAppUpdates()
   checkOneTimeReleaseNotes()
   checkOneTimePrivacyNotice()
-  cancelIngestionListener = EventsOn('ingestion-progress', handleGlobalIngestionProgress)
-  if (EventsOn) {
-    cancelUpdateProgressListener = EventsOn('update:progress', (data) => {
-      if (data && typeof data.percentage === 'number') {
-        updateModalProgress.value = Math.min(100, Math.max(0, data.percentage))
-        if (data.total > 0) {
-          const mbDownloaded = (data.downloaded / (1024 * 1024)).toFixed(1)
-          const mbTotal = (data.total / (1024 * 1024)).toFixed(1)
-          updateModalStatus.value = `Downloading update: ${mbDownloaded} MB / ${mbTotal} MB`
-        } else {
-          updateModalStatus.value = `Downloading update: ${(data.downloaded / (1024 * 1024)).toFixed(1)} MB`
-        }
+  cancelIngestionListener = Events.On('ingestion-progress', (ev) => handleGlobalIngestionProgress(ev?.data ?? ev))
+  cancelUpdateProgressListener = Events.On('update:progress', (ev) => {
+    const data = ev?.data ?? ev
+    if (data && typeof data.percentage === 'number') {
+      updateModalProgress.value = Math.min(100, Math.max(0, data.percentage))
+      if (data.total > 0) {
+        const mbDownloaded = (data.downloaded / (1024 * 1024)).toFixed(1)
+        const mbTotal = (data.total / (1024 * 1024)).toFixed(1)
+        updateModalStatus.value = `Downloading update: ${mbDownloaded} MB / ${mbTotal} MB`
+      } else {
+        updateModalStatus.value = `Downloading update: ${(data.downloaded / (1024 * 1024)).toFixed(1)} MB`
       }
-    })
-  }
+    }
+  })
   window.addEventListener('study-reward-earned', handleStudyReward)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  document.addEventListener('keydown', handleUpdateModalKeydown)
   handleVisibilityChange()
 })
 
@@ -473,23 +512,35 @@ onUnmounted(() => {
   window.removeEventListener('study-reward-earned', handleStudyReward)
   if (cancelIngestionListener) cancelIngestionListener()
   if (cancelUpdateProgressListener) cancelUpdateProgressListener()
-  if (EventsOff) EventsOff('update:progress')
+  Events.Off('update:progress')
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  document.removeEventListener('keydown', handleUpdateModalKeydown)
 })
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'reader-focus-active': isReaderFocusMode && route.path === '/reader' }">
+  <div
+    class="app-shell"
+    :class="{
+      'reader-focus-active': isReaderFocusMode && route.path === '/reader',
+      'settings-active': route.path === '/settings',
+    }"
+  >
     <Sidebar v-if="route.path !== '/onboarding' && route.path !== '/select-profile'" />
 
-    <main class="content-shell">
+    <main ref="contentShellRef" class="content-shell">
       <!-- Update Alert Modal -->
       <Teleport to="body">
         <div v-if="showUpdateModal" class="update-modal-overlay">
-          <div class="update-modal">
+          <div
+            class="update-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-modal-title"
+          >
             <div class="update-modal-header">
               <span class="warning-icon"><BaseIcon name="rocket" size="20" /></span>
-              <h2>Update Available</h2>
+              <h2 id="update-modal-title">Update Available</h2>
             </div>
             <div class="update-modal-body">
               <p class="update-msg">A new update for Studyloop is ready!</p>
@@ -666,6 +717,11 @@ onUnmounted(() => {
   padding: 0 !important;
 }
 
+.app-shell.settings-active .content-shell {
+  padding: 0;
+  overflow: hidden;
+}
+
 .content-shell {
   flex: 1;
   min-height: 0;
@@ -805,6 +861,11 @@ onUnmounted(() => {
 
   .content-shell {
     padding: 16px;
+  }
+
+  .app-shell.settings-active .content-shell {
+    padding: 0;
+    overflow-y: auto;
   }
 }
 

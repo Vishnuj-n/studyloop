@@ -150,6 +150,7 @@
                 v-if="queueMode"
                 class="suspend-btn"
                 title="Suspend card (Shift+S)"
+                aria-label="Suspend card"
                 :disabled="isSubmittingReview"
                 @click.stop="suspendCard"
               >
@@ -191,6 +192,7 @@
                 v-if="queueMode"
                 class="suspend-btn"
                 title="Suspend card (Shift+S)"
+                aria-label="Suspend card"
                 :disabled="isSubmittingReview"
                 @click.stop="suspendCard"
               >
@@ -257,8 +259,17 @@
           class="info-trigger"
           @mouseenter="showInfoTooltip = true"
           @mouseleave="showInfoTooltip = false"
+          @focusin="showInfoTooltip = true"
+          @focusout="showInfoTooltip = false"
+          @keydown.escape="showInfoTooltip = false"
         >
-          <button class="info-btn" type="button" aria-label="Rating and shortcut guide">
+          <button
+            class="info-btn"
+            type="button"
+            aria-label="Rating and shortcut guide"
+            :aria-expanded="showInfoTooltip"
+            @click="showInfoTooltip = !showInfoTooltip"
+          >
             <svg
               width="16"
               height="16"
@@ -672,19 +683,7 @@ async function rate(ratingKey) {
   try {
     if (queueMode.value) {
       const isAgain = ratingKey === 'again'
-      // Optimistic transition: shift card immediately so the UX is instantaneous
       const wasLastCard = !isAgain && sessionRemaining.value <= 1
-      flipped.value = false
-      if (isAgain) {
-        const [requeued] = cards.value.splice(reviewIndex.value, 1)
-        if (requeued) cards.value.push(requeued)
-        if (reviewIndex.value >= cards.value.length) {
-          reviewIndex.value = 0
-        }
-      } else if (!wasLastCard) {
-        sessionRemaining.value = Math.max(0, sessionRemaining.value - 1)
-        reviewIndex.value++
-      }
 
       const res = await recordCardReview(reviewTaskID.value, targetCardID, validRating.value)
       if (res?.error) {
@@ -693,9 +692,19 @@ async function rate(ratingKey) {
         return
       }
 
-      if (wasLastCard) {
+      flipped.value = false
+      if (isAgain) {
+        const [requeued] = cards.value.splice(reviewIndex.value, 1)
+        if (requeued) cards.value.push(requeued)
+        if (reviewIndex.value >= cards.value.length) {
+          reviewIndex.value = 0
+        }
+      } else if (wasLastCard) {
         await handleQueueCompletion()
         return
+      } else {
+        sessionRemaining.value = Math.max(0, sessionRemaining.value - 1)
+        reviewIndex.value++
       }
       return
     }

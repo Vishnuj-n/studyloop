@@ -11,28 +11,28 @@ import (
 
 // VectorIndexQueue manages a sequential queue of notebooks that need semantic indexing.
 type VectorIndexQueue struct {
-	repo      *db.Repository
-	embedder  *embeddings.OnnxEmbedder
-	ctx       context.Context
-	queue     chan string
-	mu        sync.Mutex
-	active    map[string]bool
-	wg        sync.WaitGroup
-	cancel    context.CancelFunc
-	workerCtx context.Context
+	repo       *db.Repository
+	embedder   *embeddings.OnnxEmbedder
+	onProgress func(event string, payload any)
+	queue      chan string
+	mu         sync.Mutex
+	active     map[string]bool
+	wg         sync.WaitGroup
+	cancel     context.CancelFunc
+	workerCtx  context.Context
 }
 
 // NewVectorIndexQueue creates a new indexing queue.
-func NewVectorIndexQueue(repo *db.Repository, embedder *embeddings.OnnxEmbedder, ctx context.Context) *VectorIndexQueue {
+func NewVectorIndexQueue(repo *db.Repository, embedder *embeddings.OnnxEmbedder, onProgress func(event string, payload any)) *VectorIndexQueue {
 	workerCtx, cancel := context.WithCancel(context.Background())
 	q := &VectorIndexQueue{
-		repo:      repo,
-		embedder:  embedder,
-		ctx:       ctx,
-		queue:     make(chan string, 1000),
-		active:    make(map[string]bool),
-		cancel:    cancel,
-		workerCtx: workerCtx,
+		repo:       repo,
+		embedder:   embedder,
+		onProgress: onProgress,
+		queue:      make(chan string, 1000),
+		active:     make(map[string]bool),
+		cancel:     cancel,
+		workerCtx:  workerCtx,
 	}
 	return q
 }
@@ -89,7 +89,7 @@ func (q *VectorIndexQueue) processNotebook(notebookID string) {
 		q.mu.Unlock()
 	}()
 
-	indexer := NewVectorIndexer(q.repo, q.embedder, IndexerConfig{RecomputeOnHashMismatch: true}, q.ctx)
+	indexer := NewVectorIndexer(q.repo, q.embedder, IndexerConfig{RecomputeOnHashMismatch: true}, q.onProgress)
 	if err := indexer.IndexNotebook(notebookID); err != nil {
 		utils.Warnf("failed to index notebook %s in queue: %v", notebookID, err)
 	}

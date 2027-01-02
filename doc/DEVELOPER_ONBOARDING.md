@@ -9,7 +9,7 @@ Welcome to the **AI Tutor** codebase! This guide serves as a comprehensive start
 AI Tutor is a local-first desktop application designed to guide learners through a structured study loop (Reading → Comprehension Quiz → Spaced Repetition Review). 
 
 ### Key Technical Stack:
-* **Desktop Shell & Backend:** Go 1.26 + Wails v2
+* **Desktop Shell & Backend:** Go 1.26 + Wails v3 (`v3.2.0`)
 * **Local Data & Embeddings:** SQLite + `sqlite-vec` (via `vec0` extension)
 * **Frontend Apps:**
   * **Desktop Frontend:** Vue 3 (contained in `frontend/`)
@@ -27,9 +27,9 @@ Follow these steps to run the core desktop client locally.
 Make sure you have the following installed on your machine:
 * **Go 1.26+**
 * **Node.js 20+**
-* **Wails CLI** (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`)
-* **CGO-capable compiler toolchain:**
-  * **Windows:** MinGW-w64 when CGO is required; Windows also has a no-CGO extension path (required to compile CGO extensions)
+* **Wails v3 CLI** (`go install github.com/wailsapp/wails/v3/cmd/wails3@latest`)
+* **CGO-capable compiler toolchain** (`CGO_ENABLED=1` is required for `mattn/go-sqlite3`):
+  * **Windows:** MinGW-w64 (or TDM-GCC / MSYS2 GCC) on `PATH`
   * **macOS:** Xcode Command Line Tools
   * **Linux:** `build-essential`
 
@@ -45,20 +45,24 @@ Local capabilities require runtime dependencies (DLL/dylib/so files), the embedd
   ./scripts/sync-deps.sh
   ```
 
-This script will verify your platform and download the required binary libraries (`vec0`, `onnxruntime`) and model assets into the [asset/](./asset) folder.
+This script will verify your platform and download the required binary libraries (`vec0`, `onnxruntime`) and model assets into the [asset/](../asset) folder.
 
 ### Step 2: System Health Check
 Run the Wails diagnostic command to ensure your developer environment is ready:
 ```bash
-wails doctor
+wails3 doctor
 ```
 
 ### Step 3: Run Development Server
-Start Wails in development mode with the `sqlite_extension` build tag (needed for `sqlite-vec` support):
+Start Wails v3 in development mode (`Taskfile.yml` and `build/config.yml` automatically pass `EXTRA_TAGS=sqlite_extension` for `sqlite-vec` support and bind Vite on `127.0.0.1:9245`):
 ```bash
-wails dev -tags sqlite_extension
+wails3 dev
 ```
 This runs the Go backend, starts the hot-reloading Vue frontend, and launches the desktop app window.
+
+For production builds:
+* **Desktop binary:** `wails3 build`
+* **Headless HTTP server mode:** `wails3 task build:server` (or `wails3 task run:server` for dev server mode)
 
 ---
 
@@ -81,5 +85,5 @@ The desktop app can sync classroom study data through the Go cloud server. See [
 Use these commands during onboarding to verify everything works:
 
 * **Go Tests:** `go test ./...`
-* **Mock Server Verification:** See [doc/CLOUD_SYNC_TESTING.md](./doc/CLOUD_SYNC_TESTING.md) for mock server setup (Method 1: embedded Node.js server) to test delta logs without hitting Supabase.
+* **Mock Server Verification:** See [CLOUD_SYNC_TESTING.md](./CLOUD_SYNC_TESTING.md) for mock server setup (Method 1: embedded Node.js server) to test delta logs without hitting Supabase.
 * **Database Inspection:** Run `sqlite3` on the client profile `.db` file in the user's local directory to manually query state if tasks become locked.

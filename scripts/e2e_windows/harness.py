@@ -105,11 +105,10 @@ class Harness:
 
         env = os.environ.copy()
         env["APP_ENV"] = "dev"
-        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={self.port}"
+        env["STUDYLOOP_WEBVIEW_ARGS"] = f"--remote-debugging-port={self.port}"
         webview_data_dir = DEV_DATA_DIR / "webview2_e2e"
         webview_data_dir.mkdir(parents=True, exist_ok=True)
         env["STUDYLOOP_WEBVIEW_DATA_DIR"] = str(webview_data_dir)
-        env["WEBVIEW2_USER_DATA_FOLDER"] = str(webview_data_dir)
 
         print(f"      launching {self.exe_path} (CDP port {self.port})...", flush=True)
         self.proc = subprocess.Popen(
@@ -147,10 +146,16 @@ class Harness:
             try:
                 self.browser = self.playwright.chromium.connect_over_cdp(endpoint)
                 for ctx in self.browser.contexts:
-                    if ctx.pages:
-                        self.page = ctx.pages[0]
+                    for page in ctx.pages:
+                        if page.url.startswith("devtools://"):
+                            continue
+                        self.page = page
                         self.page.wait_for_function(
-                            "() => Boolean(window.go && window.go.app && window.go.app.App)",
+                            """() => Boolean(
+                                window._wails &&
+                                document.querySelector('#app') &&
+                                document.querySelector('#app').children.length > 0
+                            )""",
                             timeout=10_000,
                         )
                         return

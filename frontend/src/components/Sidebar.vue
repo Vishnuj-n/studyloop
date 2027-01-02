@@ -54,16 +54,31 @@
       <RouterLink to="/settings" class="menu-item bottom-item">
         <BaseIcon name="settings" size="18" class="menu-icon" aria-hidden="true" />
         <span class="menu-label">Settings</span>
+        <span
+          v-if="devModeEnabled && unresolvedErrorCount > 0"
+          class="obs-sidebar-badge"
+          :title="`${unresolvedErrorCount} unresolved runtime issues — open Settings → Observability`"
+        >
+          {{ unresolvedErrorCount > 99 ? '99+' : unresolvedErrorCount }}
+        </span>
       </RouterLink>
     </div>
   </aside>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { triggerCloudSync, getUserSettings, getGamificationState } from '../services/appApi'
+import { useDevMode } from '../features/observability/useDevMode'
 import BaseIcon from './BaseIcon.vue'
 import PomodoroWidget from './PomodoroWidget.vue'
+
+const {
+  devModeEnabled,
+  unresolvedErrorCount,
+  startErrorBadgePolling,
+  stopErrorBadgePolling,
+} = useDevMode()
 
 const gamification = ref({
   level: 1,
@@ -160,11 +175,21 @@ async function loadGamification() {
 onMounted(() => {
   checkCloudAccount()
   loadGamification()
+  startErrorBadgePolling()
   window.addEventListener('settings-updated', checkCloudAccount)
   window.addEventListener('gamification-updated', loadGamification)
 })
 
+watch(devModeEnabled, (enabled) => {
+  if (enabled) {
+    startErrorBadgePolling()
+  } else {
+    stopErrorBadgePolling()
+  }
+})
+
 onUnmounted(() => {
+  stopErrorBadgePolling()
   window.removeEventListener('settings-updated', checkCloudAccount)
   window.removeEventListener('gamification-updated', loadGamification)
   if (syncTimer) {
@@ -430,6 +455,21 @@ const topItems = [
 
 .bottom-item {
   color: var(--muted-text);
+}
+
+.obs-sidebar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 @media (max-width: 960px) {

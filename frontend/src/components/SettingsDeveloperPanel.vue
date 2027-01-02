@@ -70,6 +70,10 @@
             <BaseIcon name="folder" size="14" />
             <span>Open Logs Directory</span>
           </button>
+          <button type="button" class="action-btn" @click="emit('open-observability')">
+            <BaseIcon name="activity" size="14" />
+            <span>Open Observability</span>
+          </button>
         </div>
       </div>
 
@@ -203,6 +207,7 @@ import { ref, onMounted, watch } from 'vue'
 import BaseIcon from './BaseIcon.vue'
 import SettingsToggle from './SettingsToggle.vue'
 import { useDialog } from '../composables/useDialog'
+import { useDevMode } from '../features/observability/useDevMode'
 import {
   getReadingTaskHistory,
   getLLMPromptLogging,
@@ -213,10 +218,10 @@ import {
   revertReadingTaskSession,
 } from '../services/appApi'
 
-const DEV_MODE_STORAGE_KEY = 'studyloop_dev_mode_enabled'
+const emit = defineEmits(['open-observability'])
 
 const { confirm: confirmDialog } = useDialog()
-const devModeEnabled = ref(localStorage.getItem(DEV_MODE_STORAGE_KEY) === 'true')
+const { devModeEnabled } = useDevMode()
 const llmPromptLogEnabled = ref(false)
 const selectedLogLevel = ref('INFO')
 const savingLogLevel = ref(false)
@@ -338,7 +343,6 @@ watch(llmPromptLogEnabled, async (newVal) => {
 })
 
 watch(devModeEnabled, (newVal) => {
-  localStorage.setItem(DEV_MODE_STORAGE_KEY, String(newVal))
   if (newVal) {
     if (logs.value.length === 0) resetAndFetch()
   }

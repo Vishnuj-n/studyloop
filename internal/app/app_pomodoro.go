@@ -1,14 +1,15 @@
 package app
 
 import (
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
+	"ai-tutor/internal/filepicker"
 	"ai-tutor/internal/pomodoro/domain"
 	"ai-tutor/internal/runtime"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"ai-tutor/internal/utils"
 )
 
 // ── Pomodoro Timer methods (bound to Wails JS) ──────────────────────────────────
@@ -179,12 +180,20 @@ func (a *App) PomodoroPickMusicFile() (string, error) {
 	if a.ctx == nil {
 		return "", fmt.Errorf("app context unavailable")
 	}
-	srcPath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title:   "Select MP3 file",
-		Filters: []wailsruntime.FileFilter{{DisplayName: "MP3 Audio (*.mp3)", Pattern: "*.mp3"}},
+	srcPath, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
+		Title: "Select MP3 file",
+		Filters: []filepicker.Filter{
+			{DisplayName: "MP3 Audio (*.mp3)", Pattern: "*.mp3"},
+		},
 	})
-	if err != nil || srcPath == "" {
-		return srcPath, err
+	if err != nil {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
+			return "", fmt.Errorf("app context unavailable")
+		}
+		return "", err
+	}
+	if cancelled {
+		return "", nil
 	}
 
 	appDir, err := runtime.ResolveAppDir()
@@ -195,7 +204,7 @@ func (a *App) PomodoroPickMusicFile() (string, error) {
 	_ = os.MkdirAll(audioDir, 0755)
 
 	destPath := filepath.Join(audioDir, filepath.Base(srcPath))
-	if err := copyPomoFile(srcPath, destPath); err != nil {
+	if _, err := utils.CopyFile(srcPath, destPath, 0); err != nil {
 		return srcPath, nil // fallback to original path
 	}
 	return destPath, nil
@@ -208,35 +217,21 @@ func (a *App) PomodoroPickMusicFolder() (string, error) {
 	if a.ctx == nil {
 		return "", fmt.Errorf("app context unavailable")
 	}
-	path, err := wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Select music folder",
+	canChooseFiles := false
+	path, cancelled, err := filepicker.PickSinglePath(filepicker.Options{
+		Title:                "Select music folder",
+		CanChooseFiles:       &canChooseFiles,
+		CanChooseDirectories: true,
 	})
 	if err != nil {
+		if errors.Is(err, filepicker.ErrApplicationNotInitialized) {
+			return "", fmt.Errorf("app context unavailable")
+		}
 		return "", err
 	}
+	if cancelled {
+		return "", nil
+	}
 	return path, nil
-}
-
-func copyPomoFile(src, dst string) (err error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = in.Close() // read-only file descriptor
-	}()
-
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if cerr := out.Close(); err == nil {
-			err = cerr
-		}
-	}()
-
-	_, err = io.Copy(out, in)
-	return err
 }
 

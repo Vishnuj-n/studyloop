@@ -921,7 +921,7 @@ func (a *App) GetDueCardStats() map[string]interface{} {
 		return map[string]interface{}{"error": errDatabaseNotInitialized}
 	}
 	profileID := a.resolveExplicitActiveProfileID()
-	overview, err := repo.GetAllFlashcardsDeckOverview(profileID)
+	overview, err := repo.GetAllFlashcardsDeckOverview(profileID, db.LocalEndOfDayUnix(time.Now()))
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
@@ -1039,7 +1039,7 @@ func (a *App) RestoreDatabaseFromBackup() map[string]interface{} {
 		utils.Warnf("failed to reload retrieval engine after DB restore: %v", err)
 	}
 	if a.ctx != nil {
-		a.initIndexQueue(a.ctx, newRepo)
+		a.initIndexQueue(newRepo)
 	}
 
 	return map[string]interface{}{"ok": true}

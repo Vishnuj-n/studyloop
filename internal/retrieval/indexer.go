@@ -1,7 +1,6 @@
 package retrieval
 
 import (
-	"context"
 	"fmt"
 	"runtime"
 	"time"
@@ -10,8 +9,6 @@ import (
 	"ai-tutor/internal/embeddings"
 	"ai-tutor/internal/models"
 	"ai-tutor/internal/utils"
-
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // IndexerConfig holds indexing configuration
@@ -24,19 +21,19 @@ type IndexerConfig struct {
 
 // VectorIndexer manages persistent vector indexing with checksum-based incremental updates.
 type VectorIndexer struct {
-	repo     *db.Repository
-	embedder *embeddings.OnnxEmbedder
-	config   IndexerConfig
-	ctx      context.Context
+	repo       *db.Repository
+	embedder   *embeddings.OnnxEmbedder
+	config     IndexerConfig
+	onProgress func(event string, payload any)
 }
 
 // NewVectorIndexer creates a new vector indexer.
-func NewVectorIndexer(repo *db.Repository, embedder *embeddings.OnnxEmbedder, config IndexerConfig, ctx context.Context) *VectorIndexer {
+func NewVectorIndexer(repo *db.Repository, embedder *embeddings.OnnxEmbedder, config IndexerConfig, onProgress func(event string, payload any)) *VectorIndexer {
 	return &VectorIndexer{
-		repo:     repo,
-		embedder: embedder,
-		config:   config,
-		ctx:      ctx,
+		repo:       repo,
+		embedder:   embedder,
+		config:     config,
+		onProgress: onProgress,
 	}
 }
 
@@ -271,7 +268,7 @@ func computeTextHash(text string) string {
 
 // emitIndexingProgress emits lightweight progress events for semantic indexing.
 func (vi *VectorIndexer) emitIndexingProgress(topicID string, processed, total, failed int) {
-	if vi.ctx == nil {
+	if vi.onProgress == nil {
 		return
 	}
 	payload := map[string]interface{}{
@@ -282,7 +279,7 @@ func (vi *VectorIndexer) emitIndexingProgress(topicID string, processed, total, 
 		"failed_chunks":    failed,
 		"percent":          int((float64(processed) / float64(total)) * 100),
 	}
-	wailsruntime.EventsEmit(vi.ctx, "ingestion-progress", payload)
+	vi.onProgress("ingestion-progress", payload)
 }
 
 // IndexNotebook generates and stores embeddings for all chunks of a notebook.
@@ -325,7 +322,7 @@ func (vi *VectorIndexer) IndexNotebook(notebookID string) error {
 
 // emitNotebookIndexingProgress emits progress events for notebook semantic indexing.
 func (vi *VectorIndexer) emitNotebookIndexingProgress(notebookID string, processed, total, failed int) {
-	if vi.ctx == nil {
+	if vi.onProgress == nil {
 		return
 	}
 	payload := map[string]interface{}{
@@ -336,7 +333,7 @@ func (vi *VectorIndexer) emitNotebookIndexingProgress(notebookID string, process
 		"failed_chunks":    failed,
 		"percent":          int((float64(processed) / float64(total)) * 100),
 	}
-	wailsruntime.EventsEmit(vi.ctx, "notebook-indexing-progress", payload)
+	vi.onProgress("notebook-indexing-progress", payload)
 }
 
 // optimalBatchSize calculates the batch size for background ONNX embedding inference.

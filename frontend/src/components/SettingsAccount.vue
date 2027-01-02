@@ -293,7 +293,7 @@
 import { ref, onMounted } from 'vue'
 import { useClerkAuth } from '../services/clerkAuth'
 import { useDialog } from '../composables/useDialog'
-import { RestoreDatabaseFromBackup } from '../../wailsjs/go/app/App'
+import { RestoreDatabaseFromBackup } from '../../bindings/ai-tutor/internal/app/app.js'
 import SettingsToggle from './SettingsToggle.vue'
 
 defineProps({

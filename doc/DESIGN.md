@@ -8,7 +8,7 @@ Editorial clarity for academic focus. Extreme white space, asymmetric type, tona
 
 ## Colors & Surfaces
 
-**No-Line Rule:** No 1px borders. Boundaries via background shifts only.
+**Subtle Hairline Borders:** Prefer tonal background shifts for hierarchy; where structural framing or separation is needed, use `1px solid var(--outline-variant)` (hairline cards, pills, modals, and occasional directional `border-top` / `border-bottom` / `border-right` dividers). Avoid heavy, high-contrast strokes.
 
 **Surface hierarchy:**
 - `background`: `#f9f9fb` (base)

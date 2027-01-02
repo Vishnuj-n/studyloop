@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"ai-tutor/internal/models"
 )
@@ -535,6 +534,52 @@ func (r *Repository) GetLastFlashcardReviewTimeTx(tx *sql.Tx, cardID string) (in
 	return lastReviewedAt, err
 }
 
+// GetLastFlashcardReviewTimesByIDs retrieves the latest review timestamp per flashcard ID in one query.
+func (r *Repository) GetLastFlashcardReviewTimesByIDs(cardIDs []string) (map[string]int64, error) {
+	result := make(map[string]int64, len(cardIDs))
+	if len(cardIDs) == 0 {
+		return result, nil
+	}
+	placeholders := make([]string, 0, len(cardIDs))
+	args := make([]interface{}, 0, len(cardIDs))
+	seen := make(map[string]struct{}, len(cardIDs))
+	for _, id := range cardIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		return result, nil
+	}
+	rows, err := r.db.Query(
+		`SELECT reference_id, COALESCE(MAX(reviewed_at), 0)
+		FROM fsrs_review_log
+		WHERE activity_type = 'flashcard' AND reference_id IN (`+strings.Join(placeholders, ",")+`)
+		GROUP BY reference_id`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var lastReviewedAt int64
+		if err := rows.Scan(&id, &lastReviewedAt); err != nil {
+			return nil, err
+		}
+		result[id] = lastReviewedAt
+	}
+	return result, rows.Err()
+}
+
 // SaveManualFlashcardsBatch handles the storage of sandbox flashcards.
 func (r *Repository) SaveManualFlashcardsBatch(notebookID string, cards []models.Flashcard) error {
 	return r.withTx(func(tx *sql.Tx) error {
@@ -848,8 +893,9 @@ func (r *Repository) GetReviewLogsSinceWithFileInfo(since int64, profileID strin
 	return logs, nil
 }
 
-// GetAllFlashcardsDeckOverview queries all cards grouped by notebook and topic, calculating retention metrics.
-func (r *Repository) GetAllFlashcardsDeckOverview(profileID string) (*models.DeckOverviewResponse, error) {
+// GetAllFlashcardsDeckOverview queries all cards grouped by notebook and topic, calculating retention metrics
+// using the inclusive dueCutoff Unix timestamp.
+func (r *Repository) GetAllFlashcardsDeckOverview(profileID string, dueCutoff int64) (*models.DeckOverviewResponse, error) {
 	query := `
 		WITH notebook_topic_links AS (
 			SELECT notebook_id, topic_id FROM notebook_topics
@@ -900,7 +946,6 @@ func (r *Repository) GetAllFlashcardsDeckOverview(profileID string) (*models.Dec
 	}
 	defer func() { _ = rows.Close() }()
 
-	nowUnix := time.Now().Unix()
 	var metrics models.DeckMetrics
 	notebookMap := make(map[string]*models.NotebookDeckGroup)
 	notebookOrder := make([]string, 0)
@@ -940,7 +985,7 @@ func (r *Repository) GetAllFlashcardsDeckOverview(profileID string) (*models.Dec
 				metrics.SuspendedCards++
 			} else {
 				metrics.ActiveCards++
-				if card.DueAt <= nowUnix {
+				if card.DueAt <= dueCutoff {
 					metrics.DueToday++
 				}
 			}
@@ -979,7 +1024,7 @@ func (r *Repository) GetAllFlashcardsDeckOverview(profileID string) (*models.Dec
 		if card.Suspended {
 			nbGroup.SuspendedCards++
 		}
-		if !card.Suspended && card.DueAt <= nowUnix {
+		if !card.Suspended && card.DueAt <= dueCutoff {
 			nbGroup.DueCards++
 		}
 
@@ -993,7 +1038,7 @@ func (r *Repository) GetAllFlashcardsDeckOverview(profileID string) (*models.Dec
 		}
 		topicGroup := topMap[card.TopicID]
 		topicGroup.TotalCards++
-		if !card.Suspended && card.DueAt <= nowUnix {
+		if !card.Suspended && card.DueAt <= dueCutoff {
 			topicGroup.DueCards++
 		}
 		topicGroup.Cards = append(topicGroup.Cards, card)
@@ -1040,20 +1085,22 @@ func (r *Repository) GetAllFlashcardsDeckOverview(profileID string) (*models.Dec
 		LEFT JOIN fsrs_cards c ON c.topic_id = ntl.topic_id
 		GROUP BY sp.id, sp.name
 		ORDER BY sp.name ASC
-	`, nowUnix)
-	if pErr == nil {
-		defer func() { _ = pRows.Close() }()
-		for pRows.Next() {
-			var ps models.ProfileDeckSummary
-			if scanErr := pRows.Scan(&ps.ProfileID, &ps.ProfileName, &ps.TotalCards, &ps.DueCards); scanErr == nil {
-				ps.IsActive = (ps.ProfileID == profileID)
-				ps.IsInherited = inheritedMap[ps.ProfileID]
-				profileSummaries = append(profileSummaries, ps)
-			}
+	`, dueCutoff)
+	if pErr != nil {
+		return nil, fmt.Errorf("failed to query profile deck summaries: %w", pErr)
+	}
+	defer func() { _ = pRows.Close() }()
+	for pRows.Next() {
+		var ps models.ProfileDeckSummary
+		if scanErr := pRows.Scan(&ps.ProfileID, &ps.ProfileName, &ps.TotalCards, &ps.DueCards); scanErr != nil {
+			return nil, fmt.Errorf("failed to scan profile deck summary: %w", scanErr)
 		}
-		if pRowsErr := pRows.Err(); pRowsErr != nil {
-			return nil, pRowsErr
-		}
+		ps.IsActive = (ps.ProfileID == profileID)
+		ps.IsInherited = inheritedMap[ps.ProfileID]
+		profileSummaries = append(profileSummaries, ps)
+	}
+	if pRowsErr := pRows.Err(); pRowsErr != nil {
+		return nil, pRowsErr
 	}
 
 	return &models.DeckOverviewResponse{

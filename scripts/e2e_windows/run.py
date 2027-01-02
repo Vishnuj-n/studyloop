@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         for edge in FLOW_EDGES:
-            is_lifecycle = edge.name in {"launch", "clean_close"}
+            is_lifecycle = edge.name in {"launch", "select_profile_if_needed", "clean_close"}
             if only_set and not is_lifecycle and edge.name not in only_set:
                 print(f"SKIP  {edge.name} (filtered by --only)")
                 continue
