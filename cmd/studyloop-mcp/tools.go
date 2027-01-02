@@ -770,7 +770,7 @@ func (d *serverDeps) handleGetDueFlashcardSummary(_ context.Context, _ *mcp.Call
 		return nil, DueFlashcardSummaryOutput{}, fmt.Errorf("failed to query due flashcards: %w", err)
 	}
 
-	overview, err := d.repo.GetAllFlashcardsDeckOverview(profileID)
+	overview, err := d.repo.GetAllFlashcardsDeckOverview(profileID, dueCutoff)
 	if err != nil {
 		return nil, DueFlashcardSummaryOutput{}, fmt.Errorf("failed to load flashcard deck overview: %w", err)
 	}

@@ -12,13 +12,12 @@
 
         <div class="cert-header">
           <div class="cert-badge-pill">
-            <BaseIcon name="sparkles" size="14" />
-            <span>STUDYLOOP MASTERY CERTIFICATE</span>
-            <BaseIcon name="sparkles" size="14" />
+            <BaseIcon name="award" size="14" />
+            <span>CERTIFICATE OF COMPLETION</span>
           </div>
-          <h2 class="cert-title">Textbook Completed!</h2>
+          <h2 class="cert-title">Book Completed</h2>
           <p class="cert-subtitle">
-            You have mastered the syllabus and completed all guided study milestones.
+            You finished all sections of this notebook.
           </p>
         </div>
 
@@ -62,19 +61,19 @@
               <div class="doc-header">
                 <div class="doc-brand">
                   <span class="brand-name">Studyloop</span>
-                  <span class="brand-tag">Autonomous Learning Environment</span>
+                  <span class="brand-tag">Study Record</span>
                 </div>
                 <div class="doc-seal">
                   <BaseIcon name="award" size="24" />
-                  <span>VERIFIED</span>
+                  <span>COMPLETED</span>
                 </div>
               </div>
 
               <!-- Main Certificate Text -->
               <div class="doc-body">
-                <p class="doc-present">This is to certify that</p>
+                <p class="doc-present">Awarded to</p>
                 <h3 class="doc-user-title">{{ displayRecipientName }}</h3>
-                <p class="doc-subtext">has successfully studied and demonstrated mastery in</p>
+                <p class="doc-subtext">for completing</p>
                 <h1 class="doc-notebook-title">{{ stats?.notebook_title || 'Course Textbook' }}</h1>
               </div>
 
@@ -109,7 +108,7 @@
                 </div>
                 <div class="doc-signature">
                   <div class="signature-line"></div>
-                  <span class="footer-lbl">Studyloop Verification System</span>
+                  <span class="footer-lbl">Studyloop</span>
                 </div>
               </div>
             </div>
@@ -282,7 +281,7 @@ function renderCertificateToCanvas(canvas) {
 
   ctx.font = '500 18px sans-serif'
   ctx.fillStyle = '#9aa4b2'
-  ctx.fillText('Autonomous Learning & Mastery Environment', 100, 162)
+  ctx.fillText('Study Record', 100, 162)
 
   // Seal / Badge (Right)
   ctx.save()
@@ -294,20 +293,17 @@ function renderCertificateToCanvas(canvas) {
   ctx.lineWidth = 3
   ctx.stroke()
 
-  ctx.font = '800 14px sans-serif'
+  ctx.font = '800 12px sans-serif'
   ctx.fillStyle = '#d4af37'
   ctx.textAlign = 'center'
-  ctx.fillText('VERIFIED', width - 160, 142)
-  ctx.font = '600 11px sans-serif'
-  ctx.fillStyle = '#f0f3fa'
-  ctx.fillText('MASTERY', width - 160, 158)
+  ctx.fillText('COMPLETED', width - 160, 145)
   ctx.restore()
 
   // Subtitle / Presenting
   ctx.font = '600 24px sans-serif'
   ctx.fillStyle = '#8f9bb3'
   ctx.textAlign = 'center'
-  ctx.fillText('THIS IS PROUDLY PRESENTED TO', width / 2, 330)
+  ctx.fillText('AWARDED TO', width / 2, 330)
 
   // Student Title / Name with dynamic font size scaling
   const nameToRender = displayRecipientName.value
@@ -324,7 +320,7 @@ function renderCertificateToCanvas(canvas) {
   // Text
   ctx.font = '500 22px sans-serif'
   ctx.fillStyle = '#8f9bb3'
-  ctx.fillText('for successfully mastering all chapters, quizzes, and milestones in', width / 2, 465)
+  ctx.fillText('for completing', width / 2, 465)
 
   // Book Title
   ctx.font = '800 48px "Manrope", sans-serif'
@@ -391,7 +387,7 @@ function renderCertificateToCanvas(canvas) {
 
   ctx.font = '600 16px sans-serif'
   ctx.fillStyle = '#8f9bb3'
-  ctx.fillText('Studyloop Verification System', width - 160, 1020)
+  ctx.fillText('Studyloop', width - 160, 1020)
 }
 
 async function exportCertificatePNG() {

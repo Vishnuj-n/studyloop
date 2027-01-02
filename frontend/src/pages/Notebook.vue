@@ -90,7 +90,7 @@
           :is-cloud-profile="isCloudProfile"
           :is-pro="isPro"
           :extraction-progress="extractionProgressMap[notebook.id]"
-          variant="dormant"
+          :variant="notebook.study_status === 'completed' ? 'completed' : 'dormant'"
           :active-limit-reached="maxActiveNotebooks > 0 && activeNotebooks.length >= maxActiveNotebooks"
           @edit-syllabus="openSyllabusDraft"
           @upgrade-deep="handleUpgradeToDeepPDF"
@@ -256,7 +256,7 @@ const dormantNotebooks = computed(() => {
   if (!Array.isArray(notebooks.value)) return []
   return notebooks.value.filter(
     (nb) =>
-      (nb.study_status === 'dormant' || !nb.study_status) &&
+      (nb.study_status === 'dormant' || nb.study_status === 'completed' || !nb.study_status) &&
       (!activeProfileID.value || nb.profile_id === activeProfileID.value)
   )
 })

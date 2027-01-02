@@ -10,7 +10,7 @@
       <div class="card-top-actions">
         <!-- Certificate Badge / Button when completed -->
         <button
-          v-if="completionPercent >= 100"
+          v-if="completionPercent >= 100 || variant === 'completed' || notebook.study_status === 'completed'"
           class="btn-certificate-badge"
           title="View & Download Completion Certificate"
           @click="$emit('view-certificate', notebook.id)"
@@ -82,7 +82,7 @@
             <span>Deep Extracted</span>
           </span>
         </template>
-        <template v-if="variant === 'dormant' && formattedStatus !== 'uploaded'">
+        <template v-if="(variant === 'dormant' || variant === 'completed') && formattedStatus !== 'uploaded'">
           <span class="meta-bullet">•</span>
           <span class="meta-item">Status: {{ formattedStatus }}</span>
         </template>
@@ -176,7 +176,7 @@
           Sleep
         </button>
       </template>
-      <template v-else-if="variant === 'dormant'">
+      <template v-else-if="variant === 'dormant' || variant === 'completed'">
         <button
           v-if="canUpgradeDeep"
           class="btn-upgrade-deep"
@@ -225,7 +225,7 @@ const props = defineProps({
   variant: {
     type: String,
     default: 'dormant',
-    validator: (v) => ['active', 'dormant'].includes(v),
+    validator: (v) => ['active', 'dormant', 'completed'].includes(v),
   },
   activeLimitReached: { type: Boolean, default: false },
 })
@@ -296,9 +296,11 @@ const ingestionBadgeLabel = computed(() => {
     : 'Ingestion Needed'
 })
 
-const variantClass = computed(() =>
-  props.variant === 'active' ? 'active-notebook-card' : 'dormant-notebook-card'
-)
+const variantClass = computed(() => {
+  if (props.variant === 'active') return 'active-notebook-card'
+  if (props.variant === 'completed') return 'completed-notebook-card'
+  return 'dormant-notebook-card'
+})
 
 const completionPercent = computed(() => {
   const pct = props.notebook.completion_percent
@@ -340,6 +342,10 @@ const circleDashOffset = computed(() => {
   box-shadow:
     0 0 0 1px var(--primary),
     0 4px 14px rgba(0, 0, 0, 0.07);
+}
+
+.completed-notebook-card {
+  border-color: color-mix(in srgb, #10b981 40%, var(--outline-variant));
 }
 
 /* ── Top Bar ────────────────────────────────────────── */

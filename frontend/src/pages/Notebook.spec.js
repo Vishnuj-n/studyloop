@@ -118,4 +118,64 @@ describe('Notebook.vue - AI Cleanup then Confirm regression test', () => {
       { title: 'Cleaned Chapter 2', start_page: 6, end_page: 10 },
     ])
   })
+
+  it('renders completed notebooks in the dormant/main list instead of hiding them or adding a separate section', async () => {
+    appApi.getNotebooks.mockResolvedValue([
+      {
+        id: 'nb-completed',
+        title: 'Designing Data Intensive Applications',
+        priority: 5,
+        page_count: 574,
+        chunk_count: 100,
+        file_type: 'pdf',
+        status: 'chunked',
+        study_status: 'completed',
+        completion_percent: 100,
+        uploaded_at: '2026-08-29T00:00:00Z',
+      },
+    ])
+
+    const wrapper = mount(Notebook, {
+      global: {
+        stubs: {
+          RouterLink: true,
+          SyllabusModal: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Completed Books')
+    expect(wrapper.text()).toContain('Designing Data Intensive Applications')
+    expect(wrapper.text()).not.toContain('No notebooks yet.')
+  })
+
+  it('shows Certificate button on completed notebooks even when completion_percent is below 100', async () => {
+    appApi.getNotebooks.mockResolvedValue([
+      {
+        id: 'nb-completed-partial',
+        title: 'Designing Data Intensive Applications',
+        priority: 5,
+        page_count: 574,
+        chunk_count: 100,
+        file_type: 'pdf',
+        status: 'chunked',
+        study_status: 'completed',
+        completion_percent: 91,
+        uploaded_at: '2026-08-29T00:00:00Z',
+      },
+    ])
+
+    const wrapper = mount(Notebook, {
+      global: {
+        stubs: {
+          RouterLink: true,
+          SyllabusModal: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Certificate')
+  })
 })

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"ai-tutor/internal/db"
 	"ai-tutor/internal/models"
@@ -451,7 +452,7 @@ func (a *App) GetFlashcardsDeckOverview() map[string]interface{} {
 		return errMap
 	}
 	profileID := a.resolveExplicitActiveProfileID()
-	overview, err := repo.GetAllFlashcardsDeckOverview(profileID)
+	overview, err := repo.GetAllFlashcardsDeckOverview(profileID, db.LocalEndOfDayUnix(time.Now()))
 	if err != nil {
 		return map[string]interface{}{"error": err.Error()}
 	}
