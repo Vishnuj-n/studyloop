@@ -71,7 +71,6 @@ Backed by `internal/app/app_study_cards.go` (called via `frontend/src/services/a
 - `GenerateVivaExam(notebookID string, startPage, endPage int, quizTaskID string)` — generates a written exam question for the given page range (wrapped as `generateComprehensiveExam` in `appApi.js`; there is no exported `GenerateComprehensiveExam` Go method).
 - `CreateInstantExamQuestion(notebookID string, startPage, endPage int, prompt string)` — creates a user-supplied instant exam question for the given page range.
 - `ScoreShortAnswer(questionID, userAnswer string)` — scores a short-answer response against the persisted question prompt.
-- `ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe string)` — scores a follow-up clarification response; retained for backward compatibility after removing the follow-up probe UI from `WrittenAssessment.vue`.
 - `CompleteExaminerTask(taskID, questionID string)` — finalizes the queued examiner task for the given question.
 
 ## Observability & Diagnostics API

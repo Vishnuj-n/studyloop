@@ -544,16 +544,6 @@ func (a *App) CreateInstantExamQuestion(notebookID string, startPage, endPage in
 	return a.studyService.CreateInstantExamQuestion(notebookID, startPage, endPage, prompt)
 }
 
-func (a *App) ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe string) map[string]interface{} {
-	if _, errMap := requireRepo(a); errMap != nil {
-		return errMap
-	}
-	if a.studyService == nil {
-		return map[string]interface{}{"error": errStudyServiceNotInitialized}
-	}
-	return a.studyService.ScoreShortAnswerFollowUp(questionID, initialAnswer, followUpAnswer, priorProbe)
-}
-
 func (a *App) CompleteExaminerTask(taskID, questionID string) map[string]interface{} {
 	if _, errMap := requireRepo(a); errMap != nil {
 		return errMap

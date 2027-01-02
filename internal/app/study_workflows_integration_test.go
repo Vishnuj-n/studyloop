@@ -334,30 +334,19 @@ func runWorkflowExaminerOnlyWrittenAssessment(t *testing.T, app *App, prefix str
 		t.Fatalf("expected questionID from CreateInstantExamQuestion, got %#v", qResp)
 	}
 
-	// 3. Initial answer + follow-up answer -> both rows persisted in written_user_answers.
-	initResp := app.ScoreShortAnswer(questionID, "It cycles through processes.")
+	// 3. Initial answer persisted in written_user_answers.
+	initResp := app.ScoreShortAnswer(questionID, "Each ready process receives a fixed time quantum in cyclic order before preemption.")
 	if errVal, hasErr := initResp["error"]; hasErr {
 		t.Fatalf("ScoreShortAnswer failed: %v", errVal)
 	}
 	t.Logf("initial score=%v", initResp["score"])
 
-	followResp := app.ScoreShortAnswerFollowUp(
-		questionID,
-		"It cycles through processes.",
-		"Each ready process receives a fixed time quantum in cyclic order before preemption.",
-		"What mechanism limits each process's CPU turn?",
-	)
-	if errVal, hasErr := followResp["error"]; hasErr {
-		t.Fatalf("ScoreShortAnswerFollowUp failed: %v", errVal)
-	}
-	t.Logf("follow-up score=%v", followResp["score"])
-
 	var answerCount int
 	if err := testRepo.QueryRowForTest("SELECT COUNT(*) FROM written_user_answers WHERE written_question_id = ?", questionID).Scan(&answerCount); err != nil {
 		t.Fatalf("count written_user_answers: %v", err)
 	}
-	if answerCount != 2 {
-		t.Fatalf("expected 2 written_user_answers rows (initial + follow_up), got %d", answerCount)
+	if answerCount != 1 {
+		t.Fatalf("expected 1 written_user_answers row (initial), got %d", answerCount)
 	}
 
 	// 4. Complete examiner task -> preserves unassisted initial score and completes task.
@@ -365,8 +354,8 @@ func runWorkflowExaminerOnlyWrittenAssessment(t *testing.T, app *App, prefix str
 	if errVal, hasErr := doneResp["error"]; hasErr {
 		t.Fatalf("CompleteExaminerTask failed: %v", errVal)
 	}
-	if doneResp["is_assisted"] != true {
-		t.Fatalf("expected is_assisted=true, got %#v", doneResp)
+	if doneResp["is_assisted"] != false {
+		t.Fatalf("expected is_assisted=false, got %#v", doneResp)
 	}
 	if doneResp["initial_score"] != doneResp["score"] {
 		t.Fatalf("expected preserved initial score=%v to match score=%v", doneResp["initial_score"], doneResp["score"])
