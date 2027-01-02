@@ -21,8 +21,6 @@ import (
 
 	"ai-tutor/internal/runtime"
 	"ai-tutor/internal/utils"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ClerkPublishableKey can be set at compile time via:
@@ -498,13 +496,8 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 		}
 
 		a.emitEvent("clerk_auth_success", result)
-		if wailsApp := application.Get(); wailsApp != nil {
-			for _, w := range wailsApp.Window.GetAll() {
-				w.UnMinimise()
-				w.Show()
-			}
-			utils.Infof("[AUTH] Emitted clerk_auth_success event to frontend from /api/auth-confirm")
-		}
+		a.focusWindows()
+		utils.Infof("[AUTH] Emitted clerk_auth_success event to frontend from /api/auth-confirm")
 
 		rw.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(rw).Encode(map[string]bool{"ok": true})
@@ -612,12 +605,7 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 				IsPro:   isPro,
 			}
 			a.emitEvent("clerk_auth_success", result)
-			if wailsApp := application.Get(); wailsApp != nil {
-				for _, w := range wailsApp.Window.GetAll() {
-					w.UnMinimise()
-					w.Show()
-				}
-			}
+			a.focusWindows()
 		} else {
 			utils.Infof("[AUTH] Awaiting client-side Clerk JS metadata confirmation from browser...")
 			fmt.Println("[AUTH] Awaiting client-side Clerk JS metadata confirmation from browser...")
@@ -1016,17 +1004,10 @@ func (a *App) StartBrowserAuth(mode string) (map[string]interface{}, error) {
 		activeAuthServer.mu.Unlock()
 	}()
 
-	var targetURL string
 	escapedCallback := url.QueryEscape(callbackURL)
-	if mode == "billing" || mode == "reverify" {
-		targetURL = fmt.Sprintf("https://innocent-orca-5605.accounts.dev/user?redirect_url=%s&force_redirect_url=%s&after_sign_in_url=%s&after_sign_up_url=%s", escapedCallback, escapedCallback, escapedCallback, escapedCallback)
-	} else {
-		targetURL = fmt.Sprintf("https://innocent-orca-5605.accounts.dev/sign-in?redirect_url=%s&force_redirect_url=%s&after_sign_in_url=%s&after_sign_up_url=%s", escapedCallback, escapedCallback, escapedCallback, escapedCallback)
-	}
+	targetURL := fmt.Sprintf("https://innocent-orca-5605.accounts.dev/sign-in?redirect_url=%s&force_redirect_url=%s&after_sign_in_url=%s&after_sign_up_url=%s", escapedCallback, escapedCallback, escapedCallback, escapedCallback)
 
-	if wailsApp := application.Get(); wailsApp != nil {
-		_ = wailsApp.Browser.OpenURL(targetURL)
-	}
+	a.OpenURLInBrowser(targetURL)
 
 	return map[string]interface{}{
 		"url": targetURL,

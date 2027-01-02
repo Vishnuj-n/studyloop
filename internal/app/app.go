@@ -163,6 +163,15 @@ func (a *App) emitEvent(name string, data ...any) {
 	}
 }
 
+func (a *App) focusWindows() {
+	if wailsApp := application.Get(); wailsApp != nil {
+		for _, w := range wailsApp.Window.GetAll() {
+			w.UnMinimise()
+			w.Show()
+		}
+	}
+}
+
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
