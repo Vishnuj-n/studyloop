@@ -1,39 +1,26 @@
 ## ✨ Features
-
-- **Create Study Notes without Overwrites**  
-  You can now add new study notes while keeping existing ones intact. The UI now highlights successful actions and warnings with distinct theming.
-
-- **Studyloop MCP Server (read‑only)**
-  - A new standalone **`studyloop-mcp`** server is shipped with the app, exposing study state, library metadata, and logs via a simple CLI/API.
-  - Built‑in tools include:
-    - `get_study_status` – snapshot of streak, XP, due flashcards, etc.  
-    - `list_books` – view all notebooks/books and their metadata.  
-    - `list_tasks` & `list_profiles` – discover tasks and user profiles (sensitive data excluded).  
-    - `get_study_logs` – retrieve recent reading and quiz logs with date filters.  
-    - `search_knowledge` – semantic RAG search (available when RAG is enabled).  
-
-- **Hybrid Context Pack Generation**  
-  The new `generate_repomix` script lets power users create hybrid context packs for advanced study workflows.
-
-- **New Recall Modes & Flashcard Management**  
-  Additional recall modes give you more flexibility in spaced‑repetition practice, and flashcard handling has been refined for smoother review sessions.
+- **Native file picker** for notebook uploads, making it easier to add files directly from the OS dialog.  
+- **Bulk review timestamps**: retrieve the last review time for many flashcards at once, speeding up review dashboards.  
+- **New study‑aid tools**: flashcard summary view, automatic study‑schedule updates, book‑priority management, and status‑management utilities.  
+- **Enhanced deadline handling** in the Study Pace modal and telemetry widget, giving clearer feasibility messages for upcoming tasks.  
+- **Live diagnostics UI** with a persistent error badge (dev mode) and a diagnostics panel that records flow audits.  
+- **Native desktop notifications** and improved dialog cancel handling for a smoother interaction experience.  
+- **PDF upload improvements** – more detailed error messages and a validation script to check PDF compatibility before import.  
 
 ## 🚀 Improvements
-
-- **Robust Error Handling & Telemetry** – Enhanced logging throughout the app makes crashes easier to diagnose and improves overall stability.  
-- **Task Flow Simplification** – The obsolete “examiner” task type has been removed, streamlining the task list you see.  
-- **Database Concurrency** – Switched to WAL journal mode, delivering better performance when multiple operations run simultaneously.  
-- **UI Theming** – New CSS variables for success and warning states give a clearer visual feedback.  
-- **Build Process** – MCP server is now compiled automatically before the Wails UI build, ensuring a smoother installation experience.  
-- **Performance Tweaks** – Optimized internal map initialization for faster data handling.
+- Refreshed UI elements: subtle hairline borders, clearer status icons for completed notebooks, and polished accessibility in the Quiz Remediation panel.  
+- Scroll position now resets automatically on route changes; settings pane overflow issue resolved.  
+- Authentication flow streamlined with focus‑window handling for faster sign‑in.  
+- Unified flashcard‑summary data across the main app and the MCP server, ensuring consistent progress tracking.  
+- Streak‑freeze coins now persist correctly, preserving earned rewards.  
+- Backend event handling refactored to use callbacks, resulting in more reliable UI updates.  
 
 ## 🐛 Bug Fixes & Issue Resolutions
-
-- Fixed a bug that could overwrite existing study notes during creation.  
-- Added a recovery mechanism that automatically clears tasks left in **RESERVED** status after an unexpected exit.  
-- Resolved schema normalization issues that affected MCP client compatibility.  
-- Patched edge‑case errors in the new study tools (status, books, logs, knowledge search).  
-- Corrected map initialization logic to prevent unnecessary memory overhead.
+- Fixed scrolling glitches and overflow problems in the settings view.  
+- Resolved gamification flow bugs that prevented streak‑freeze coins from being saved.  
+- Corrected due‑flashcard summary calculations and synchronization with the MCP server.  
+- Improved PDF upload error handling with clearer messages and a pre‑flight validation step.  
+- Addressed various stability issues in the observability layer, ensuring diagnostics persist across sessions.  
 
 ---
 
