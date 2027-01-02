@@ -534,6 +534,52 @@ func (r *Repository) GetLastFlashcardReviewTimeTx(tx *sql.Tx, cardID string) (in
 	return lastReviewedAt, err
 }
 
+// GetLastFlashcardReviewTimesByIDs retrieves the latest review timestamp per flashcard ID in one query.
+func (r *Repository) GetLastFlashcardReviewTimesByIDs(cardIDs []string) (map[string]int64, error) {
+	result := make(map[string]int64, len(cardIDs))
+	if len(cardIDs) == 0 {
+		return result, nil
+	}
+	placeholders := make([]string, 0, len(cardIDs))
+	args := make([]interface{}, 0, len(cardIDs))
+	seen := make(map[string]struct{}, len(cardIDs))
+	for _, id := range cardIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		return result, nil
+	}
+	rows, err := r.db.Query(
+		`SELECT reference_id, COALESCE(MAX(reviewed_at), 0)
+		FROM fsrs_review_log
+		WHERE activity_type = 'flashcard' AND reference_id IN (`+strings.Join(placeholders, ",")+`)
+		GROUP BY reference_id`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var lastReviewedAt int64
+		if err := rows.Scan(&id, &lastReviewedAt); err != nil {
+			return nil, err
+		}
+		result[id] = lastReviewedAt
+	}
+	return result, rows.Err()
+}
+
 // SaveManualFlashcardsBatch handles the storage of sandbox flashcards.
 func (r *Repository) SaveManualFlashcardsBatch(notebookID string, cards []models.Flashcard) error {
 	return r.withTx(func(tx *sql.Tx) error {

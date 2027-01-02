@@ -26,17 +26,27 @@ func (s *StudyService) GetReviewSession(taskID string) (*models.ReviewSession, e
 	}
 
 	now := time.Now()
+	cardIDs := make([]string, len(session.Cards))
+	for i := range session.Cards {
+		cardIDs[i] = session.Cards[i].CardID
+	}
+	statesByID, statesErr := s.repo.GetFlashcardStatesByIDs(cardIDs)
+	if statesErr != nil {
+		statesByID = map[string]models.FlashcardState{}
+	}
+	lastReviewedByID, _ := s.repo.GetLastFlashcardReviewTimesByIDs(cardIDs)
+
 	for i := range session.Cards {
 		cardID := session.Cards[i].CardID
-		_, state, stateErr := s.repo.GetFlashcardByID(cardID)
-		if stateErr != nil || state == nil {
+		state, ok := statesByID[cardID]
+		if !ok {
 			fsrsCard := scheduler.FlashcardStateToCard(models.FlashcardState{}, 0, 0)
 			intervals := scheduler.CalculateNextIntervals(fsrsCard, now)
 			session.Cards[i].Intervals = (*models.NextReviewIntervals)(&intervals)
 			continue
 		}
-		lastReviewedAt, _ := s.repo.GetLastFlashcardReviewTime(cardID)
-		fsrsCard := scheduler.FlashcardStateToCard(*state, session.Cards[i].DueAt, lastReviewedAt)
+		lastReviewedAt := lastReviewedByID[cardID]
+		fsrsCard := scheduler.FlashcardStateToCard(state, session.Cards[i].DueAt, lastReviewedAt)
 		intervals := scheduler.CalculateNextIntervals(fsrsCard, now)
 		session.Cards[i].Intervals = (*models.NextReviewIntervals)(&intervals)
 	}
